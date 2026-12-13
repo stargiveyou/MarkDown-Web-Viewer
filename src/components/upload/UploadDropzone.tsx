@@ -9,7 +9,7 @@
  * - 성공 시 `onUploaded`가 목록 새로고침 훅 지점이다(Stage 2에서 `/api/files` 재조회 연결).
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { apiUpload } from '@/lib/fetcher';
 import { emitToast } from '@/components/ui/toast-bus';
 import { UPLOAD_FIELD, type UploadResponse, type UploadedFileInfo } from '@/types/api';
@@ -155,8 +155,19 @@ export function UploadDropzone({ targetPath = '', onUploaded }: UploadDropzonePr
     [runQueue],
   );
 
-  const doneCount = items.filter((item) => item.status === 'done').length;
-  const errorCount = items.filter((item) => item.status === 'error').length;
+  // 진행률 콜백마다 items가 갱신되므로 집계는 한 번의 순회로 끝내고 items가 바뀔 때만 다시 센다.
+  const { doneCount, errorCount } = useMemo(
+    () =>
+      items.reduce(
+        (acc, item) => {
+          if (item.status === 'done') acc.doneCount += 1;
+          else if (item.status === 'error') acc.errorCount += 1;
+          return acc;
+        },
+        { doneCount: 0, errorCount: 0 },
+      ),
+    [items],
+  );
 
   return (
     <div className="flex flex-col gap-4">

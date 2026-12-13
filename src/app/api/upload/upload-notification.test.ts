@@ -8,8 +8,10 @@
  *   - Webhook 실패 시 업로드 200 유지 + notified: false
  *   - 다중 채널 부분 성공 -> notified: true
  *
+ *   - sanitizeHost: CR/LF·공백·경로 문자가 섞인 host 헤더 거부 (P2-26)
+ *
  * 업로드 라우트 핸들러를 직접 호출하면 fs 의존성이 복잡하므로,
- * sendWebhook mock + sanitizeProto 로직 검증으로 분리한다.
+ * sendWebhook mock + 정제 헬퍼 검증으로 분리한다.
  */
 
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -17,15 +19,9 @@ import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 // ---------------------------------------------------------------------------
 // sanitizeProto 경계값 테스트
 // ---------------------------------------------------------------------------
-// 라우트 파일 안에 로컬 정의된 함수와 동일한 로직을 검증한다.
-// 함수가 private이므로 동일 로직을 테스트 내에서 재현한다.
-// (2줄짜리 함수라 별도 모듈 추출을 하지 않는 설계 결정에 따른다.)
-
-function sanitizeProto(raw: string | null): string {
-  const lower = (raw ?? '').toLowerCase().trim();
-  if (lower === 'http' || lower === 'https') return lower;
-  return 'https';
-}
+// upload·share/notify 두 라우트가 실제로 쓰는 공용 함수를 검증한다(P2-27 — 예전에는
+// 테스트 안의 복사본을 검증해 라우트 쪽이 바뀌어도 잡지 못했다).
+import { DEFAULT_APP_HOST, appOriginFrom, sanitizeHost, sanitizeProto } from '@/lib/app-url';
 
 describe('sanitizeProto -- 경계값 검증', () => {
   it("'https' -> 'https'", () => {
@@ -74,6 +70,51 @@ describe('sanitizeProto -- 경계값 검증', () => {
 
   it("'https, http' (다중 값) -> 'https' (기본값, 유효하지 않으므로)", () => {
     expect(sanitizeProto('https, http')).toBe('https');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// sanitizeHost 경계값 테스트 (P2-26)
+// ---------------------------------------------------------------------------
+
+describe('sanitizeHost -- 경계값 검증', () => {
+  it.each([
+    'localhost:3000',
+    'my-app.ngrok-free.app',
+    'example.com:443',
+    '127.0.0.1:3000',
+    '[::1]:3000',
+  ])('정상 host는 그대로 둔다: %s', (host) => {
+    expect(sanitizeHost(host)).toBe(host);
+  });
+
+  it('앞뒤 공백은 걷어낸다', () => {
+    expect(sanitizeHost('  example.com  ')).toBe('example.com');
+  });
+
+  it.each([
+    ['null', null],
+    ['빈 문자열', ''],
+    ['CRLF 주입', 'example.com\r\nX-Injected: 1'],
+    ['LF 주입', 'example.com\nevil'],
+    ['내부 공백', 'example.com evil.com'],
+    ['경로 포함', 'evil.com/phish'],
+    ['userinfo', 'user@evil.com'],
+    ['쿼리', 'evil.com?x=1'],
+    ['프래그먼트', 'evil.com#x'],
+    ['스킴 포함', 'javascript:alert(1)'],
+    ['포트 6자리', 'example.com:123456'],
+    ['과도한 길이', `${'a'.repeat(300)}.com`],
+  ])('형식을 벗어나면 기본값으로 대체한다: %s', (_label, host) => {
+    expect(sanitizeHost(host)).toBe(DEFAULT_APP_HOST);
+  });
+
+  it('appOriginFrom은 proto·host 둘 다 정제한다', () => {
+    const headers = new Headers({ 'x-forwarded-proto': 'javascript:', host: 'evil.com/phish' });
+    expect(appOriginFrom(headers)).toBe(`https://${DEFAULT_APP_HOST}`);
+    expect(appOriginFrom(new Headers({ 'x-forwarded-proto': 'http', host: 'a.example:8080' }))).toBe(
+      'http://a.example:8080',
+    );
   });
 });
 
@@ -348,6 +389,19 @@ describe('업로드 완료 알림 -- Webhook 통합', () => {
     // sendWebhook에 전달된 payload의 appUrl이 http://로 시작해야 한다
     const callPayload = vi.mocked(sendWebhook).mock.calls[0][1];
     expect(callPayload.appUrl).toMatch(/^http:\/\//);
+  });
+
+  it('형식이 틀린 host 헤더는 appUrl에 실리지 않는다 (P2-26)', async () => {
+    mockEnvWith({ discord: DISCORD_URL });
+    vi.mocked(sendWebhook).mockResolvedValueOnce({ ok: true });
+
+    const req = createUploadRequest('test.md', '# Test', { host: 'evil.com/phish' });
+    const res = await POST(req);
+    const body = (await res.json()) as UploadResponse;
+
+    expect(body.notified).toBe(true);
+    const callPayload = vi.mocked(sendWebhook).mock.calls[0][1];
+    expect(callPayload.appUrl).not.toContain('evil.com');
   });
 
   it('위험한 x-forwarded-proto는 https로 대체된다', async () => {

@@ -427,6 +427,16 @@ export interface AiChatResponse {
   fallbackHint?: string;
 }
 
+/** `GET /api/ai/chat` — CLI 연동 상태 진단. 절대경로 등 내부 정보는 담지 않는다. */
+export interface AiChatStatusResponse {
+  /** `AI_PANEL_ENABLED=true` 여부. */
+  enabled: boolean;
+  /** 서버가 `claude` 실행 파일을 찾았는지 여부. */
+  cliAvailable: boolean;
+  /** 조치 안내. 정상이면 `null`. */
+  hint: string | null;
+}
+
 
 // ---------------------------------------------------------------------------
 // Web Push (PWA 알림) — /api/push/subscribe, /api/push/test

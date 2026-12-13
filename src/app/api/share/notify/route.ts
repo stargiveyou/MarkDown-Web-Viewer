@@ -24,6 +24,7 @@ import * as path from 'node:path';
 import { NextResponse } from 'next/server';
 
 import { apiError, internalError } from '@/lib/api-response';
+import { appOriginFrom } from '@/lib/app-url';
 import {
   PathSafetyError,
   assertRealPathUnderRoot,
@@ -38,16 +39,6 @@ import type { ShareNotifyRequest, ShareNotifyResponse, ShareTarget } from '@/typ
 export const runtime = 'nodejs';
 
 const VALID_TARGETS = new Set<ShareTarget>(['discord', 'slack']);
-
-/**
- * `x-forwarded-proto` 헤더를 안전한 값으로 제한한다 (backlog P1-20).
- * 'http' 또는 'https'만 허용하며, 그 외(`javascript:` 등)는 'https'로 대체한다.
- */
-function sanitizeProto(raw: string | null): string {
-  const lower = (raw ?? '').toLowerCase().trim();
-  if (lower === 'http' || lower === 'https') return lower;
-  return 'https';
-}
 
 export async function POST(request: Request): Promise<NextResponse> {
   // --- 1. Rate limit (보안 불변식 7) ------------------------------------------
@@ -99,16 +90,20 @@ export async function POST(request: Request): Promise<NextResponse> {
       return apiError(400, 'Path is not a file.');
     }
     mtime = Math.round(stat.mtimeMs);
-  } catch {
-    return apiError(400, 'File not found.');
+  } catch (error) {
+    // 없는 파일만 400이다. 권한(EACCES/EPERM)·I/O 오류는 사용자가 고칠 수 있는 입력 문제가
+    // 아니므로 500으로 구분하고, 사유는 서버에만 남긴다(보안 불변식 8, backlog P2-21).
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return apiError(400, 'File not found.');
+    }
+    return internalError('share/notify', error);
   }
 
-  // --- 7. 앱 URL 구성 (D4-2) -------------------------------------------------
-  const proto = sanitizeProto(request.headers.get('x-forwarded-proto'));
-  const host = request.headers.get('host') || 'localhost:3000';
+  // --- 7. 앱 URL 구성 (D4-2) — proto·host 헤더는 정제해서 쓴다(P1-20, P2-26) ------
   const subpath = toSubpath(absolutePath);
   // 파일 종류에 맞는 뷰어로 보낸다 — PDF 링크가 마크다운 뷰어로 가면 수신자에게 빈 화면이 뜬다.
-  const appUrl = `${proto}://${host}${viewerHrefFor(subpath) ?? viewerHref(subpath)}`;
+  const appUrl = `${appOriginFrom(request.headers)}${viewerHrefFor(subpath) ?? viewerHref(subpath)}`;
 
   // --- 8. Webhook 호출 -------------------------------------------------------
   const fileName = path.basename(subpath);

@@ -66,6 +66,19 @@ const MAX_FILENAME_BYTES = 255;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**
+ * 루트 정규화 결과 캐시 (backlog P2-10).
+ *
+ * `getRoot()`는 요청 1건에 여러 번, `realpath(root)`는 `assertRealPathUnderRoot`마다 불린다.
+ * 둘 다 env 값에만 의존하므로 **env 원본 문자열을 키로** 묶어 둔다 — 테스트가
+ * MARKDOWN_ROOT를 갈아끼우면(`resetServerEnvCacheForTest`) 키가 달라져 자동으로 다시 계산되고,
+ * 옛 루트 기준으로 가두는 일이 없다. 사용자 입력에서 파생된 값은 절대 담지 않는다.
+ *   - `realRoot`는 **성공한 realpath만** 담는다. 실패(루트 없음)는 캐시하지 않고 매번 다시 시도한다.
+ *   - 실행 중 루트 심볼릭 링크가 다른 곳으로 바뀌어도 옛 실제 경로로만 판정하므로
+ *     새 대상 하위 경로는 거부된다(fail-closed). 그 경우 재기동하면 된다.
+ */
+let rootCache: { raw: string; root: string; realRoot?: string } | null = null;
+
+/**
  * MARKDOWN_ROOT의 **정규화된** 절대 경로.
  *
  * `env.ts`는 값을 원본 그대로 보관하고(미들웨어 번들 트레이싱 문제), 정규화는 여기서 한다.
@@ -73,7 +86,25 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
  * 루트 표기를 확정하는 지점이 정확히 한 곳이어야 한다.
  */
 function getRoot(): string {
-  return path.resolve(getServerEnv().MARKDOWN_ROOT);
+  const raw = getServerEnv().MARKDOWN_ROOT;
+  if (rootCache === null || rootCache.raw !== raw) {
+    rootCache = { raw, root: path.resolve(raw) };
+  }
+  return rootCache.root;
+}
+
+/** `root`(= `getRoot()` 결과)의 realpath. 같은 env 값이면 캐시를 쓴다. */
+async function getRealRoot(root: string): Promise<string> {
+  const entry = rootCache;
+  if (entry !== null && entry.root === root && entry.realRoot !== undefined) {
+    return entry.realRoot;
+  }
+  const realRoot = await fs.realpath(root);
+  // await 사이에 env가 바뀌었으면(테스트) 다른 루트의 항목에 쓰지 않는다.
+  if (entry !== null && rootCache === entry && entry.root === root) {
+    entry.realRoot = realRoot;
+  }
+  return realRoot;
 }
 
 /** `child`가 `root` 자신이거나 그 하위인지. 접두사 비교의 경계 실수를 막는 단일 지점. */
@@ -202,7 +233,7 @@ export async function assertRealPathUnderRoot(absolutePath: string): Promise<voi
   // 비교 기준을 realpath로 맞추지 않으면 정상 경로까지 전부 거부된다.
   let realRoot: string;
   try {
-    realRoot = await fs.realpath(root);
+    realRoot = await getRealRoot(root);
   } catch {
     throw new PathSafetyError('markdown root is not accessible');
   }
@@ -240,6 +271,12 @@ export async function assertRealPathUnderRoot(absolutePath: string): Promise<voi
     const effective = pending.length > 0 ? path.resolve(real, ...pending) : real;
     if (!isInside(realRoot, effective)) {
       throw new PathSafetyError('symlink escapes root');
+    }
+    // 존재하는 최근접 조상이 루트보다 위라면 루트 자체가 사라진 것이다.
+    // realRoot를 캐시하므로 루트 삭제는 위의 realpath(root)가 아니라 여기서 잡는다
+    // (캐시 도입 전과 같은 판정 — 없는 루트를 업로드 mkdir이 다시 만들지 않도록).
+    if (!isInside(realRoot, real)) {
+      throw new PathSafetyError('markdown root is not accessible');
     }
     return;
   }

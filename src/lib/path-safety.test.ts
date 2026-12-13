@@ -386,3 +386,53 @@ describe('sanitizeFilename', () => {
     );
   });
 });
+
+// ---------------------------------------------------------------------------
+// 6. 루트 캐시 (backlog P2-10) — 캐시가 루트 교체·삭제를 가리면 가두기 버그다
+// ---------------------------------------------------------------------------
+
+describe('루트 캐시 — MARKDOWN_ROOT 교체·삭제', () => {
+  it('MARKDOWN_ROOT를 바꾸면 새 루트로 가두고 옛 루트 경로는 거부한다', async () => {
+    const otherRoot = path.join(path.dirname(root), 'root-2');
+    await fs.mkdir(otherRoot, { recursive: true });
+    // 옛 루트 realpath를 캐시에 채워 둔다.
+    await assertRealPathUnderRoot(resolveUnderRoot('notes/hello.md'));
+
+    try {
+      process.env.MARKDOWN_ROOT = otherRoot;
+      resetServerEnvCacheForTest();
+
+      expect(resolveUnderRoot('a.md')).toBe(path.join(otherRoot, 'a.md'));
+      await expect(assertRealPathUnderRoot(path.join(otherRoot, 'a.md'))).resolves.toBeUndefined();
+      // 캐시가 옛 루트를 붙들고 있으면 이 경로가 통과한다.
+      await expect(
+        assertRealPathUnderRoot(path.join(root, 'notes', 'hello.md')),
+      ).rejects.toThrow(PathSafetyError);
+      expect(() => toSubpath(path.join(root, 'notes', 'hello.md'))).toThrow(PathSafetyError);
+    } finally {
+      process.env.MARKDOWN_ROOT = root;
+      resetServerEnvCacheForTest();
+    }
+
+    expect(resolveUnderRoot('notes/hello.md')).toBe(path.join(root, 'notes', 'hello.md'));
+  });
+
+  it('realpath를 캐시한 뒤 루트가 사라지면 거부한다', async () => {
+    const goneRoot = path.join(path.dirname(root), 'root-gone');
+    await fs.mkdir(goneRoot, { recursive: true });
+
+    try {
+      process.env.MARKDOWN_ROOT = goneRoot;
+      resetServerEnvCacheForTest();
+      await expect(assertRealPathUnderRoot(path.join(goneRoot, 'x.md'))).resolves.toBeUndefined();
+
+      await fs.rm(goneRoot, { recursive: true, force: true });
+      await expect(
+        assertRealPathUnderRoot(path.join(goneRoot, 'sub', 'x.md')),
+      ).rejects.toThrow(PathSafetyError);
+    } finally {
+      process.env.MARKDOWN_ROOT = root;
+      resetServerEnvCacheForTest();
+    }
+  });
+});

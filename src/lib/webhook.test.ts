@@ -29,6 +29,7 @@ import {
   sendWebhook,
   buildDiscordPayload,
   buildSlackPayload,
+  formatKoreanDateTime,
   getWorkspaceRelativeUrl,
   type WebhookPayload,
 } from '@/lib/webhook';
@@ -41,7 +42,7 @@ const SAMPLE_PAYLOAD: WebhookPayload = {
   fileName: '여행기.md',
   filePath: '2026-Travel/여행기.md',
   appUrl: 'https://my-app.ngrok-free.app/workspace/view?path=2026-Travel%2F%EC%97%AC%ED%96%89%EA%B8%B0.md',
-  mtime: 1753444800000, // 2025-07-25T00:00:00Z
+  mtime: 1753444800000, // 2025-07-25T12:00:00Z
 };
 
 const DISCORD_URL = 'https://discord.com/api/webhooks/123456/secret-token';
@@ -141,6 +142,25 @@ describe('buildSlackPayload', () => {
     expect(section.text.text).toContain(SAMPLE_PAYLOAD.filePath);
     expect(section.text.text).toContain('/workspace/view?path=');
     expect(section.text.text).toContain('수정일');
+  });
+
+  it('수정일은 서버 TZ와 무관하게 Asia/Seoul 기준으로 표기한다 (P2-23)', () => {
+    const originalTz = process.env.TZ;
+    try {
+      // 2025-07-25T12:00:00Z = 서울 2025-07-25 오후 9시. 서버가 UTC로 돌아도 같아야 한다.
+      process.env.TZ = 'UTC';
+      const formatted = formatKoreanDateTime(SAMPLE_PAYLOAD.mtime);
+      expect(formatted).toMatch(/2025\. 7\. 25\./);
+      expect(formatted).toMatch(/오후\s9:00:00/);
+
+      const payload = buildSlackPayload(SAMPLE_PAYLOAD) as Record<string, unknown>;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const section = (payload.blocks as any[])[0];
+      expect(section.text.text).toContain(`수정일: ${formatted}`);
+    } finally {
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    }
   });
 
   it('context block에 Husky Works MDs 텍스트가 있다', () => {

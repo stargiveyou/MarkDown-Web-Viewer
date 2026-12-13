@@ -6,13 +6,14 @@
  *
  * 보안 및 성능:
  * 1. FTS5 검색 인덱스(`src/lib/search-index.ts`)로 1차 연관 문서를 선별하여 Prompt Context로 제공.
- * 2. 타임아웃(기본 120초, `AI_CLI_TIMEOUT_MS`로 조정) 및 프로세스 에러 처리.
+ * 2. 타임아웃(기본 120초, `AI_CLI_TIMEOUT_MS`로 조정)·요청 취소(`AbortSignal`) 시 프로세스 그룹 종료,
+ *    동시 실행 상한(`MAX_CONCURRENT_CLI`) 및 프로세스 에러 처리.
  * 3. CLI의 파일 접근은 읽기 전용 도구(Read/Glob/Grep)로 제한하고 cwd를 `MARKDOWN_ROOT`로 고정한다.
  */
 
 import 'server-only';
 
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,7 +36,11 @@ export type ClaudeCliFailureCode =
   | 'SPAWN_FAILED'
   | 'TIMEOUT'
   | 'EXIT_ERROR'
-  | 'EMPTY_OUTPUT';
+  | 'EMPTY_OUTPUT'
+  /** 동시 실행 상한 초과. 라우트는 폴백 대신 429로 응답한다. */
+  | 'BUSY'
+  /** 요청이 취소됨(탭 닫힘 등). 응답을 받을 클라이언트가 없으므로 폴백을 만들지 않는다. */
+  | 'ABORTED';
 
 /**
  * CLI 호출 실패. `code`와 `hint`는 사용자에게 노출 가능한 요약이며,
@@ -74,6 +79,91 @@ export function getTimeoutMs(): number {
   if (!raw) return DEFAULT_TIMEOUT_MS;
   const value = Number(raw);
   return Number.isInteger(value) && value >= 5_000 ? value : DEFAULT_TIMEOUT_MS;
+}
+
+/**
+ * 동시에 떠 있을 수 있는 CLI 프로세스 상한(프로세스 전역).
+ *
+ * 요청 1건 = CLI 프로세스 1개(최대 `AI_CLI_TIMEOUT_MS` + Claude Max 사용량 소모)라
+ * 이 앱에서 가장 비싼 작업이다. 세션별 rate limit과 별개로, 여러 세션·탭이 동시에
+ * 몰려도 맥미니에 프로세스가 쌓이지 않게 막는다.
+ */
+export const MAX_CONCURRENT_CLI = 2;
+
+let inFlightCli = 0;
+
+/**
+ * CLI 실행 슬롯을 하나 확보한다. 상한이면 `null`.
+ * 돌려받은 해제 함수는 여러 번 불러도 한 번만 반영된다.
+ */
+export function acquireCliSlot(): (() => void) | null {
+  if (inFlightCli >= MAX_CONCURRENT_CLI) return null;
+  inFlightCli += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    inFlightCli -= 1;
+  };
+}
+
+/** 현재 실행 중인 CLI 프로세스 수(진단·테스트용). */
+export function getInFlightCliCount(): number {
+  return inFlightCli;
+}
+
+/** 테스트용 슬롯 리셋. */
+export function resetCliSlotsForTest(): void {
+  inFlightCli = 0;
+}
+
+/** SIGTERM 후 SIGKILL로 올리기까지의 유예(ms). */
+const KILL_GRACE_MS = 2_000;
+
+/**
+ * POSIX에서는 CLI를 새 프로세스 그룹의 리더로 띄운다.
+ *
+ * `child.kill()`은 직접 자식만 죽인다. CLI가 도구 실행용으로 띄운 손자 프로세스(rg 등)는
+ * 살아남아 고아가 된다. 그룹 리더로 띄우면 `process.kill(-pid)`로 그룹 전체를 한 번에 정리할 수 있다.
+ *
+ * win32에서 `detached: true`는 새 콘솔 창을 여는 의미라 쓰지 않는다(운영 환경은 macOS).
+ */
+const USE_PROCESS_GROUP = process.platform !== 'win32';
+
+/**
+ * CLI와 그 자손을 종료한다. 실패는 삼킨다(이미 죽은 프로세스 등).
+ *
+ * POSIX: 프로세스 그룹 전체(`-pid`)에 신호. 그룹이 이미 없으면(ESRCH) 직접 자식으로 폴백.
+ * win32: 직접 자식만(`child.kill`). 개발기 전용 경로라 손자 정리는 보장하지 않는다.
+ */
+function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (USE_PROCESS_GROUP && typeof child.pid === 'number') {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // 그룹이 이미 정리됐거나 권한 문제 — 직접 자식에게라도 보낸다.
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // 이미 종료됨.
+  }
+}
+
+/**
+ * SIGTERM을 보내고, 유예 후에도 살아 있으면 SIGKILL로 올린다 — 좀비·고아를 남기지 않는다.
+ * 유예 타이머는 `unref()`해 서버 종료를 붙잡지 않는다.
+ */
+function terminateProcessTree(child: ChildProcess): void {
+  killProcessTree(child, 'SIGTERM');
+  const escalate = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      killProcessTree(child, 'SIGKILL');
+    }
+  }, KILL_GRACE_MS);
+  escalate.unref?.();
 }
 
 /**
@@ -252,10 +342,24 @@ export function extractAnswer(raw: string): { answer: string; isError: boolean }
   }
 }
 
+export interface QueryClaudeCliOptions {
+  /**
+   * 요청 취소 신호(라우트의 `request.signal`). 중단되면 CLI 프로세스 그룹을 종료하고
+   * `ABORTED`로 reject한다 — 탭을 닫았는데 CLI가 타임아웃까지 사용량을 태우지 않게 한다.
+   */
+  signal?: AbortSignal;
+}
+
+const ABORTED_HINT = '요청이 취소되었습니다.';
+
 /**
  * 사용자 질문을 받아 FTS5 1차 검색 결과를 바탕으로 맥미니 Claude CLI를 실행하여 답변을 생성한다.
  */
-export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
+export async function queryClaudeCli(
+  userQuery: string,
+  options: QueryClaudeCliOptions = {},
+): Promise<AiChatResult> {
+  const { signal } = options;
   const trimmedQuery = userQuery.trim();
   if (!trimmedQuery) {
     throw new Error('검색어를 입력해 주세요.');
@@ -266,6 +370,10 @@ export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
       'DISABLED',
       'AI 응답 기능이 꺼져 있습니다. 문서 검색 결과만 제공합니다.',
     );
+  }
+
+  if (signal?.aborted) {
+    throw new ClaudeCliError('ABORTED', ABORTED_HINT);
   }
 
   // 1. FTS5 인덱스를 통해 관련도 높은 마크다운 파일 1차 탐색
@@ -317,7 +425,17 @@ export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
 
   const timeoutMs = getTimeoutMs();
 
-  return new Promise((resolve, reject) => {
+  // 동시 실행 상한. 슬롯은 프로세스가 **실제로 종료(close)될 때** 반납한다 —
+  // 타임아웃·취소로 promise가 먼저 끝나도 프로세스는 유예 시간 동안 살아 있을 수 있다.
+  const releaseSlot = acquireCliSlot();
+  if (!releaseSlot) {
+    throw new ClaudeCliError(
+      'BUSY',
+      '다른 AI 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요.',
+    );
+  }
+
+  return new Promise<AiChatResult>((resolve, reject) => {
     // Non-interactive print 모드로 claude CLI 실행 (인자 구성 근거는 buildCliArgs 참고).
     const args = buildCliArgs(promptContext);
 
@@ -329,31 +447,63 @@ export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
     // stdin 은 'ignore' 로 닫는다. 파이프로 열어두면 CLI 가 파이프 입력을 기다리며
     // 호출마다 3초를 그냥 버린다("no stdin data received in 3s").
     //
+    // detached: POSIX에서 프로세스 그룹 리더로 띄워 손자까지 한 번에 정리한다(killProcessTree).
+    // unref()는 하지 않는다 — 부모는 계속 close를 기다린다.
+    //
     // turbopackIgnore: 실행 파일과 cwd(MARKDOWN_ROOT)는 런타임 값이라 빌드 파일 트레이싱 대상이 아니다.
-    const child = spawn(/*turbopackIgnore: true*/ cliExecutable, args, {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: childEnv(),
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(/*turbopackIgnore: true*/ cliExecutable, args, {
+        cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: childEnv(),
+        shell: false,
+        detached: USE_PROCESS_GROUP,
+      });
+    } catch (err) {
+      // 인자에 NUL 등이 섞이면 spawn이 동기 throw한다. 원문은 서버 로그용 detail로만.
+      releaseSlot();
+      reject(
+        new ClaudeCliError(
+          'SPAWN_FAILED',
+          'Claude CLI 프로세스를 시작하지 못했습니다.',
+          err instanceof Error ? err.message : String(err),
+        ),
+      );
+      return;
+    }
 
     let stdoutData = '';
     let stderrData = '';
     let isSettled = false;
 
-    const settleReject = (error: ClaudeCliError) => {
+    const onAbort = () => {
       if (isSettled) return;
+      terminateProcessTree(child);
+      settleReject(new ClaudeCliError('ABORTED', ABORTED_HINT));
+    };
+
+    /** 정확히 한 번만 settle한다. 타이머·abort 리스너를 함께 정리한다. */
+    const settle = (): boolean => {
+      if (isSettled) return false;
       isSettled = true;
+      // timeoutTimer는 아래에서 선언되지만, settle은 그 이후에만 호출된다.
       clearTimeout(timeoutTimer);
-      reject(error);
+      signal?.removeEventListener('abort', onAbort);
+      return true;
+    };
+
+    const settleReject = (error: ClaudeCliError) => {
+      if (settle()) reject(error);
+    };
+
+    const settleResolve = (result: AiChatResult) => {
+      if (settle()) resolve(result);
     };
 
     const timeoutTimer = setTimeout(() => {
       if (isSettled) return;
-      child.kill('SIGTERM');
-      // SIGTERM 을 무시하는 경우를 대비한 강제 종료 — 좀비 프로세스를 남기지 않는다.
-      setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      }, 2_000);
+      terminateProcessTree(child);
       settleReject(
         new ClaudeCliError(
           'TIMEOUT',
@@ -362,15 +512,21 @@ export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
       );
     }, timeoutMs);
 
-    child.stdout.on('data', (data) => {
+    signal?.addEventListener('abort', onAbort, { once: true });
+    // 리스너 등록 전에 이미 취소됐을 수 있다(방어적 재확인).
+    if (signal?.aborted) onAbort();
+
+    child.stdout?.on('data', (data) => {
       stdoutData += data.toString();
     });
 
-    child.stderr.on('data', (data) => {
+    child.stderr?.on('data', (data) => {
       stderrData += data.toString();
     });
 
     child.on('error', (err: NodeJS.ErrnoException) => {
+      // pid가 없으면 프로세스가 아예 뜨지 않은 것 — close가 오지 않을 수 있어 여기서 슬롯을 반납한다.
+      if (child.pid === undefined) releaseSlot();
       const hint =
         err.code === 'ENOENT'
           ? 'claude 실행 파일을 찾지 못했습니다(PATH 누락). .env.local의 CLAUDE_CLI_PATH에 절대경로를 지정하세요.'
@@ -381,21 +537,20 @@ export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
     });
 
     child.on('close', (code) => {
+      releaseSlot();
       if (isSettled) return;
-      isSettled = true;
-      clearTimeout(timeoutTimer);
 
       const parsed = extractAnswer(stdoutData);
 
       if (parsed && !parsed.isError) {
-        resolve({ answer: parsed.answer, relatedFiles });
+        settleResolve({ answer: parsed.answer, relatedFiles });
         return;
       }
 
       // json 파싱이 실패해도 text 출력이 있으면 그대로 쓴다(포맷 변경 대비).
       const plain = stdoutData.trim();
       if (code === 0 && plain && !plain.startsWith('{')) {
-        resolve({ answer: plain, relatedFiles });
+        settleResolve({ answer: plain, relatedFiles });
         return;
       }
 

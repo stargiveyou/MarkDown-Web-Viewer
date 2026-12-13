@@ -73,6 +73,14 @@ export function buildDiscordPayload(payload: WebhookPayload): object {
   };
 }
 
+/**
+ * 수정일 표기. 서버 프로세스의 TZ(맥미니 설정·launchd 환경)에 따라 시각이 달라지지 않도록
+ * 시간대를 명시한다(backlog P2-23).
+ */
+export function formatKoreanDateTime(epochMs: number): string {
+  return new Date(epochMs).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+}
+
 /** Slack Block Kit 페이로드. */
 export function buildSlackPayload(payload: WebhookPayload): object {
   const relativeUrl = getWorkspaceRelativeUrl(payload.appUrl);
@@ -86,7 +94,7 @@ export function buildSlackPayload(payload: WebhookPayload): object {
             `*<${payload.appUrl}|${payload.fileName}>*\n` +
             `경로: \`${payload.filePath}\`\n` +
             `URL: <${payload.appUrl}|${relativeUrl}>\n` +
-            `수정일: ${new Date(payload.mtime).toLocaleString('ko-KR')}`,
+            `수정일: ${formatKoreanDateTime(payload.mtime)}`,
         },
       },
       {

@@ -21,6 +21,7 @@ import rehypeBeforeAfter from '@/lib/rehype-before-after';
 import remarkWikilinks from '@/lib/remark-wikilinks';
 import { ArrowLeft, Download, Pencil, Share2, Loader2 } from 'lucide-react';
 import { extractDocTitle } from '@/lib/doc-title';
+import { resolveImageSrc } from '@/lib/markdown-utils';
 import { apiFetch, apiDownload, toApiRequestError } from '@/lib/fetcher';
 import { emitToast } from '@/components/ui/toast-bus';
 import { BOOT_RETRY_PARAM, BootFallback } from '@/components/ui/BootFallback';
@@ -46,26 +47,6 @@ const REHYPE_PLUGINS = [rehypeSlug, rehypeHighlight, rehypeBeforeAfter];
 
 /** 목차가 제목을 찾아 읽는 본문 컨테이너 id. */
 const ARTICLE_ID = 'doc-article';
-
-/** 외부 URL인지 판별한다. */
-function isExternalUrl(src: string): boolean {
-  return /^https?:\/\//i.test(src);
-}
-
-/**
- * 상대 이미지 경로를 /api/thumbnail URL로 변환한다.
- * 현재 파일의 디렉터리를 기준으로 해석한다.
- */
-function resolveImageSrc(src: string, filePath: string): string {
-  if (isExternalUrl(src)) return src;
-
-  // ./ 접두사 제거
-  const cleanSrc = src.startsWith('./') ? src.slice(2) : src;
-  const dir = filePath.substring(0, filePath.lastIndexOf('/'));
-  const imagePath = dir ? `${dir}/${cleanSrc}` : cleanSrc;
-
-  return `/api/thumbnail?path=${encodeURIComponent(imagePath)}&w=800`;
-}
 
 function ViewerPageInner() {
   const router = useRouter();
@@ -159,6 +140,8 @@ function ViewerPageInner() {
   const handleEdit = useCallback(() => {
     router.push(`/workspace/edit?path=${encodeURIComponent(path)}`);
   }, [path, router]);
+
+  const handleShareClose = useCallback(() => setShareOpen(false), []);
 
   // 파일명 추출 (헤더 표시용)
   const fileName = path.substring(path.lastIndexOf('/') + 1) || path;
@@ -339,7 +322,7 @@ function ViewerPageInner() {
         filePath={path}
         fileName={fileName}
         open={shareOpen}
-        onClose={() => setShareOpen(false)}
+        onClose={handleShareClose}
       />
     </div>
   );

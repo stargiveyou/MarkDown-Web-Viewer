@@ -29,6 +29,7 @@ import path from 'node:path';
 import { NextResponse } from 'next/server';
 
 import { apiError, internalError } from '@/lib/api-response';
+import { appOriginFrom } from '@/lib/app-url';
 import { getServerEnv } from '@/lib/env';
 import {
   PathSafetyError,
@@ -73,16 +74,6 @@ const MULTIPART_OVERHEAD_BYTES = 1024 * 1024;
 /** 업로드 파일 권한. 개인 저장소이므로 소유자 전용으로 만든다. */
 const UPLOADED_FILE_MODE = 0o600;
 
-/**
- * `x-forwarded-proto` 헤더를 안전한 값으로 제한한다 (backlog P1-20).
- * 'http' 또는 'https'만 허용하며, 그 외(`javascript:` 등)는 'https'로 대체한다.
- */
-function sanitizeProto(raw: string | null): string {
-  const lower = (raw ?? '').toLowerCase().trim();
-  if (lower === 'http' || lower === 'https') return lower;
-  return 'https';
-}
-
 /** 검증을 통과한 업로드 후보. */
 interface PreparedUpload {
   file: File;
@@ -97,6 +88,20 @@ interface PreparedUpload {
 function formatTimestamp(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+/** Blob을 메모리에 통째로 복사하지 않고 청크 단위로 내보낸다. */
+async function* blobChunks(blob: Blob): AsyncGenerator<Uint8Array> {
+  const reader = blob.stream().getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /**
@@ -114,7 +119,7 @@ function formatTimestamp(date: Date): string {
 async function writeFileAtomically(
   directory: string,
   safeName: string,
-  data: Buffer,
+  file: Blob,
 ): Promise<string> {
   const tempPath = path.join(directory, `.mdws-upload-${randomBytes(12).toString('hex')}.tmp`);
   const destination = path.join(directory, safeName);
@@ -122,7 +127,9 @@ async function writeFileAtomically(
   // 1) 임시 파일에 전량 기록 + fsync
   const temp = await fs.open(tempPath, 'wx', UPLOADED_FILE_MODE);
   try {
-    await temp.writeFile(data);
+    // `file.arrayBuffer()`는 Blob 내용 전체를 새 ArrayBuffer로 한 번 더 복사한다(20MB면 +20MB).
+    // 청크 단위로 흘려 쓰면 그 사본이 생기지 않는다(backlog P2-11).
+    await temp.writeFile(blobChunks(file));
     await temp.sync();
   } finally {
     await temp.close();
@@ -239,8 +246,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     await assertRealPathUnderRoot(targetDir);
 
     for (const { file, safeName } of prepared) {
-      const data = Buffer.from(await file.arrayBuffer());
-      const destination = await writeFileAtomically(targetDir, safeName, data);
+      const destination = await writeFileAtomically(targetDir, safeName, file);
       // turbopackIgnore: 런타임 MARKDOWN_ROOT 하위 경로라 빌드 파일 트레이싱 대상이 아니다.
       const stat = await fs.stat(/*turbopackIgnore: true*/ destination);
 
@@ -297,12 +303,10 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (env.SLACK_WEBHOOK_URL) targets.push('slack');
 
   if (targets.length > 0 && saved.length > 0) {
-    // 앱 URL 구성 (D5-3)
-    const proto = sanitizeProto(request.headers.get('x-forwarded-proto'));
-    const host = request.headers.get('host') || 'localhost:3000';
+    // 앱 URL 구성 (D5-3) — proto·host 헤더는 정제해서 쓴다(P1-20, P2-26).
     const firstFile = saved[0];
     // 파일 종류에 맞는 뷰어로 보낸다(PDF면 /workspace/pdf).
-    const appUrl = `${proto}://${host}${viewerHrefFor(firstFile.subpath) ?? viewerHref(firstFile.subpath)}`;
+    const appUrl = `${appOriginFrom(request.headers)}${viewerHrefFor(firstFile.subpath) ?? viewerHref(firstFile.subpath)}`;
 
     const payload: WebhookPayload = {
       fileName: saved.length === 1

@@ -57,6 +57,40 @@ const PREVIEW_FILE_MAX = 3;
 const PREVIEW_SCAN_MAX = 8;
 
 /**
+ * 카드 메타(frontmatter·요약·첫 이미지)를 뽑을 때 읽는 앞부분 상한 (backlog P2-13).
+ *
+ * 예전에는 문서 전체를 읽었다. 요약은 첫 두 줄, 제목·태그·cover는 frontmatter라 앞부분만 있으면 되지만,
+ * **커버 이미지는 본문 어디든 첫 `![](...)`**를 쓰므로 너무 짧게 자르면 결과가 바뀐다.
+ * 그래서 4~8KB가 아니라 64KB로 잡았다 — 보통 문서는 통째로 들어와 결과가 같고,
+ * 수 MB짜리 로그·덤프 문서 하나 때문에 목록 응답이 무거워지는 것만 막는다.
+ * 트레이드오프: 64KB 뒤에서야 첫 이미지가 나오는 문서는 본문 기반 커버가 사라진다
+ * (frontmatter `cover`는 그대로 동작).
+ */
+const MARKDOWN_HEAD_BYTES = 64 * 1024;
+
+/**
+ * 마크다운 파일의 앞 `MARKDOWN_HEAD_BYTES`만 읽어 문자열로 돌려준다.
+ * 경계에서 잘린 UTF-8 멀티바이트 문자는 U+FFFD가 되지만, 요약은 앞부분에서 끝나고
+ * 잘린 이미지 참조는 정규식에 걸리지 않을 뿐이라 결과에 해가 없다.
+ */
+async function readMarkdownHead(filePath: string): Promise<string> {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(MARKDOWN_HEAD_BYTES);
+    let total = 0;
+    // read()는 요청보다 적게 돌려줄 수 있어 EOF(0)나 상한까지 반복한다.
+    while (total < MARKDOWN_HEAD_BYTES) {
+      const { bytesRead } = await handle.read(buffer, total, MARKDOWN_HEAD_BYTES - total, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    return buffer.toString('utf8', 0, total);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * 미리보기 중복 판정용 제목 키.
  *
  * macOS는 파일명·텍스트를 NFD(자모 분리)로 다루는 경로가 있어, 화면에는 똑같이 보이는
@@ -198,7 +232,7 @@ export async function GET(request: Request): Promise<NextResponse> {
               let title = fallbackTitle;
               let snippet = '';
               try {
-                const raw = await fs.readFile(path.join(entryPath, mdName), 'utf8');
+                const raw = await readMarkdownHead(path.join(entryPath, mdName));
                 const parsed = matter(raw);
                 if (
                   typeof parsed.data.title === 'string' &&
@@ -226,7 +260,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       } else if (type === 'markdown') {
         // 마크다운: frontmatter 파싱
         try {
-          const raw = await fs.readFile(entryPath, 'utf8');
+          const raw = await readMarkdownHead(entryPath);
           const parsed = matter(raw);
 
           if (typeof parsed.data.title === 'string' && parsed.data.title.trim() !== '') {

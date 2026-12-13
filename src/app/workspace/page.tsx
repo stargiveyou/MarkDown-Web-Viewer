@@ -282,11 +282,11 @@ function WorkspacePageInner() {
     setSearchIndexing(false);
   }, []);
 
-  function handleTagSelect(tag: string | null) {
+  const handleTagSelect = useCallback((tag: string | null) => {
     setActiveTag(tag);
-  }
+  }, []);
 
-  async function handleLogout() {
+  const handleLogout = useCallback(async () => {
     if (loggingOut) return;
     setLoggingOut(true);
 
@@ -301,23 +301,29 @@ function WorkspacePageInner() {
         setLoggingOut(false);
       }
     }
-  }
+  }, [loggingOut, router]);
 
-  function handleBreadcrumbNavigate(pathUpTo: number) {
-    if (pathUpTo === -1) {
-      router.push('/workspace');
-    } else {
-      const targetPath = breadcrumb.slice(0, pathUpTo + 1).join('/');
-      router.push(`/workspace?path=${encodeURIComponent(targetPath)}`);
-    }
-  }
+  const handleBreadcrumbNavigate = useCallback(
+    (pathUpTo: number) => {
+      if (pathUpTo === -1) {
+        router.push('/workspace');
+      } else {
+        const targetPath = breadcrumb.slice(0, pathUpTo + 1).join('/');
+        router.push(`/workspace?path=${encodeURIComponent(targetPath)}`);
+      }
+    },
+    [breadcrumb, router],
+  );
 
-  function handleFolderClick(subpath: string) {
-    router.push(`/workspace?path=${encodeURIComponent(subpath)}`);
-    setMobileMenuOpen(false);
-  }
+  const handleFolderClick = useCallback(
+    (subpath: string) => {
+      router.push(`/workspace?path=${encodeURIComponent(subpath)}`);
+      setMobileMenuOpen(false);
+    },
+    [router],
+  );
 
-  function handleFileClick(entry: FileEntry) {
+  const handleFileClick = useCallback((entry: FileEntry) => {
     // 읽음 처리: 로컬 상태 즉시 갱신 + 서버 기록 (fire-and-forget)
     if (entry.unread) {
       setEntries((prev) =>
@@ -343,7 +349,7 @@ function WorkspacePageInner() {
         window.open(buildImageUrl(entry.subpath), '_blank');
       }
     }
-  }
+  }, []);
 
   const isSearchMode = searchResults !== null;
 

@@ -78,6 +78,33 @@ export function getIndexVersion(): number {
 }
 
 // ---------------------------------------------------------------------------
+// Prepared statement 캐시 (backlog P2-15)
+// ---------------------------------------------------------------------------
+
+/**
+ * 연결별 prepared statement 캐시.
+ *
+ * 키가 **DB 연결 객체**인 WeakMap이라 `closeDbForTest()`·재연결로 `db`가 바뀌면 새 연결은
+ * 빈 캐시에서 시작하고, 닫힌 연결의 statement는 연결과 함께 GC된다(닫힌 연결의 statement를
+ * 재사용할 길이 없다). SQL 문자열은 전부 이 모듈의 상수다 — 사용자 입력은 바인딩 파라미터로만 들어간다.
+ */
+const statementCache = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+
+function cachedStatement(d: Database.Database, sql: string): Database.Statement {
+  let perDb = statementCache.get(d);
+  if (!perDb) {
+    perDb = new Map();
+    statementCache.set(d, perDb);
+  }
+  let stmt = perDb.get(sql);
+  if (!stmt) {
+    stmt = d.prepare(sql);
+    perDb.set(sql, stmt);
+  }
+  return stmt;
+}
+
+// ---------------------------------------------------------------------------
 // DB 초기화
 // ---------------------------------------------------------------------------
 
@@ -207,6 +234,12 @@ async function scanMarkdownFiles(rootDir: string): Promise<DiskEntry[]> {
   return entries;
 }
 
+/** 여러 함수가 같은 문장을 쓰므로 상수로 묶어 캐시 키를 하나로 맞춘다. */
+const SQL_DELETE_FTS = 'DELETE FROM docs_fts WHERE subpath = ?';
+const SQL_DELETE_META = 'DELETE FROM docs_meta WHERE subpath = ?';
+const SQL_DELETE_LINKS = 'DELETE FROM doc_links WHERE source = ?';
+const SQL_SUBPATHS_UNDER = 'SELECT subpath FROM docs_meta WHERE subpath LIKE ?';
+
 // ---------------------------------------------------------------------------
 // 색인 파일 1건 (upsert)
 // ---------------------------------------------------------------------------
@@ -250,16 +283,19 @@ export async function indexFile(subpath: string): Promise<void> {
   // 트랜잭션으로 원자성 보장
   d.transaction(() => {
     // FTS5는 UPDATE가 없으므로 DELETE + INSERT
-    d.prepare('DELETE FROM docs_fts WHERE subpath = ?').run(subpath);
-    d.prepare(
+    cachedStatement(d, SQL_DELETE_FTS).run(subpath);
+    cachedStatement(
+      d,
       'INSERT INTO docs_fts (subpath, title, body, tags) VALUES (?, ?, ?, ?)',
     ).run(subpath, title, body, tags);
-    d.prepare(
+    cachedStatement(
+      d,
       'INSERT OR REPLACE INTO docs_meta (subpath, mtime) VALUES (?, ?)',
     ).run(subpath, mtime);
 
-    d.prepare('DELETE FROM doc_links WHERE source = ?').run(subpath);
-    const insertLink = d.prepare(
+    cachedStatement(d, SQL_DELETE_LINKS).run(subpath);
+    const insertLink = cachedStatement(
+      d,
       'INSERT INTO doc_links (source, kind, target, context) VALUES (?, ?, ?, ?)',
     );
     for (const link of links) {
@@ -276,9 +312,9 @@ export async function indexFile(subpath: string): Promise<void> {
 export function removeFromIndex(subpath: string): void {
   const d = ensureDb();
   d.transaction(() => {
-    d.prepare('DELETE FROM docs_fts WHERE subpath = ?').run(subpath);
-    d.prepare('DELETE FROM docs_meta WHERE subpath = ?').run(subpath);
-    d.prepare('DELETE FROM doc_links WHERE source = ?').run(subpath);
+    cachedStatement(d, SQL_DELETE_FTS).run(subpath);
+    cachedStatement(d, SQL_DELETE_META).run(subpath);
+    cachedStatement(d, SQL_DELETE_LINKS).run(subpath);
   })();
   bumpIndexVersion();
 }
@@ -290,17 +326,20 @@ export function removeFromIndex(subpath: string): void {
 export function removeDirectoryFromIndex(dirSubpath: string): void {
   const d = ensureDb();
   d.transaction(() => {
-    const rows = d
-      .prepare('SELECT subpath FROM docs_meta WHERE subpath LIKE ?')
-      .all(`${dirSubpath}/%`) as Array<{ subpath: string }>;
+    const rows = cachedStatement(d, SQL_SUBPATHS_UNDER).all(`${dirSubpath}/%`) as Array<{
+      subpath: string;
+    }>;
+    const deleteFts = cachedStatement(d, SQL_DELETE_FTS);
+    const deleteMeta = cachedStatement(d, SQL_DELETE_META);
+    const deleteLinks = cachedStatement(d, SQL_DELETE_LINKS);
     for (const row of rows) {
-      d.prepare('DELETE FROM docs_fts WHERE subpath = ?').run(row.subpath);
-      d.prepare('DELETE FROM docs_meta WHERE subpath = ?').run(row.subpath);
-      d.prepare('DELETE FROM doc_links WHERE source = ?').run(row.subpath);
+      deleteFts.run(row.subpath);
+      deleteMeta.run(row.subpath);
+      deleteLinks.run(row.subpath);
     }
     // 디렉터리 자체도 제거
-    d.prepare('DELETE FROM docs_fts WHERE subpath = ?').run(dirSubpath);
-    d.prepare('DELETE FROM docs_meta WHERE subpath = ?').run(dirSubpath);
+    deleteFts.run(dirSubpath);
+    deleteMeta.run(dirSubpath);
   })();
   bumpIndexVersion();
 }
@@ -315,11 +354,30 @@ interface FtsRow {
   snippet: string;
   score: number;
   tags: string;
+  /** docs_meta에 행이 없으면(LEFT JOIN) null */
+  mtime: number | null;
 }
 
-interface MetaRow {
-  mtime: number;
-}
+/**
+ * 검색 SQL. 예전에는 결과마다 docs_meta를 따로 조회해 최대 51회 쿼리가 돌았다(N+1, P2-15).
+ * LEFT JOIN으로 한 번에 읽는다 — docs_meta.subpath가 PRIMARY KEY라 행 수는 늘지 않는다.
+ * FTS5 보조 함수(snippet·rank·MATCH)는 테이블 별칭 없이 원래 이름으로 불러야 하므로
+ * docs_fts에는 별칭을 붙이지 않는다.
+ */
+const SQL_SEARCH = `
+    SELECT
+      docs_fts.subpath AS subpath,
+      docs_fts.title AS title,
+      snippet(docs_fts, 2, '${SNIPPET_MARK.open}', '${SNIPPET_MARK.close}', '...', 40) AS snippet,
+      docs_fts.rank AS score,
+      docs_fts.tags AS tags,
+      m.mtime AS mtime
+    FROM docs_fts
+    LEFT JOIN docs_meta AS m ON m.subpath = docs_fts.subpath
+    WHERE docs_fts MATCH ?
+    ORDER BY docs_fts.rank
+    LIMIT ?
+  `;
 
 /**
  * FTS5 MATCH 검색.
@@ -334,34 +392,16 @@ export function search(query: string, limit = 50): SearchResult[] {
   // FTS5 특수문자 이스케이프: 쌍따옴표로 감싸서 리터럴 검색
   const escaped = `"${query.replace(/"/g, '""')}"`;
 
-  const stmt = d.prepare(`
-    SELECT
-      subpath,
-      title,
-      snippet(docs_fts, 2, '${SNIPPET_MARK.open}', '${SNIPPET_MARK.close}', '...', 40) AS snippet,
-      rank AS score,
-      tags
-    FROM docs_fts
-    WHERE docs_fts MATCH ?
-    ORDER BY rank
-    LIMIT ?
-  `);
+  const rows = cachedStatement(d, SQL_SEARCH).all(escaped, limit) as FtsRow[];
 
-  const rows = stmt.all(escaped, limit) as FtsRow[];
-
-  const metaStmt = d.prepare('SELECT mtime FROM docs_meta WHERE subpath = ?');
-
-  return rows.map((row) => {
-    const meta = metaStmt.get(row.subpath) as MetaRow | undefined;
-    return {
-      subpath: row.subpath,
-      title: row.title,
-      snippet: row.snippet,
-      score: row.score,
-      mtime: meta?.mtime ?? 0,
-      tags: row.tags ? row.tags.split(' ').filter(Boolean) : undefined,
-    };
-  });
+  return rows.map((row) => ({
+    subpath: row.subpath,
+    title: row.title,
+    snippet: row.snippet,
+    score: row.score,
+    mtime: row.mtime ?? 0,
+    tags: row.tags ? row.tags.split(' ').filter(Boolean) : undefined,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -378,9 +418,7 @@ interface TagRow {
 export function getAllTags(): TagCount[] {
   const d = ensureDb();
 
-  const rows = d
-    .prepare('SELECT tags FROM docs_fts WHERE tags != \'\'')
-    .all() as TagRow[];
+  const rows = cachedStatement(d, "SELECT tags FROM docs_fts WHERE tags != ''").all() as TagRow[];
 
   const counts = new Map<string, number>();
   for (const row of rows) {
@@ -466,7 +504,7 @@ export function getLinkSnapshot(): LinkSnapshot {
   const version = indexVersion;
 
   const docs = (
-    d.prepare('SELECT subpath, title, tags FROM docs_fts').all() as Array<{
+    cachedStatement(d, 'SELECT subpath, title, tags FROM docs_fts').all() as Array<{
       subpath: string;
       title: string;
       tags: string;
@@ -477,9 +515,10 @@ export function getLinkSnapshot(): LinkSnapshot {
     tags: row.tags ? row.tags.split(' ').filter(Boolean) : [],
   }));
 
-  const links = d
-    .prepare('SELECT source, kind, target, context FROM doc_links')
-    .all() as IndexedLink[];
+  const links = cachedStatement(
+    d,
+    'SELECT source, kind, target, context FROM doc_links',
+  ).all() as IndexedLink[];
 
   return { version, docs, links };
 }
@@ -583,9 +622,9 @@ export async function reindexAfterMove(
   if (isDirectory) {
     // 이전 접두사로 시작하는 모든 항목 제거
     const d = ensureDb();
-    const rows = d
-      .prepare('SELECT subpath FROM docs_meta WHERE subpath LIKE ?')
-      .all(`${oldSubpath}/%`) as Array<{ subpath: string }>;
+    const rows = cachedStatement(d, SQL_SUBPATHS_UNDER).all(`${oldSubpath}/%`) as Array<{
+      subpath: string;
+    }>;
 
     for (const row of rows) {
       removeFromIndex(row.subpath);

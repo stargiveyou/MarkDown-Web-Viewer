@@ -25,6 +25,7 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeBeforeAfter from '@/lib/rehype-before-after';
 import { ArrowLeft, Download, Save, Share2, Loader2 } from 'lucide-react';
 import { apiFetch, apiDownload, toApiRequestError } from '@/lib/fetcher';
+import { resolveImageSrc } from '@/lib/markdown-utils';
 import { emitToast } from '@/components/ui/toast-bus';
 import { ConflictWarning } from '@/components/workspace/ConflictWarning';
 import { MermaidBlock } from '@/components/workspace/MermaidBlock';
@@ -32,20 +33,6 @@ import { ShareModal } from '@/components/workspace/ShareModal';
 import type { FileContentResponse, SaveFileRequest, SaveFileResponse } from '@/types/api';
 
 import 'highlight.js/styles/github-dark.css';
-
-/** 외부 URL인지 판별한다. */
-function isExternalUrl(src: string): boolean {
-  return /^https?:\/\//i.test(src);
-}
-
-/** 상대 이미지 경로를 /api/thumbnail URL로 변환한다. */
-function resolveImageSrc(src: string, filePath: string): string {
-  if (isExternalUrl(src)) return src;
-  const cleanSrc = src.startsWith('./') ? src.slice(2) : src;
-  const dir = filePath.substring(0, filePath.lastIndexOf('/'));
-  const imagePath = dir ? `${dir}/${cleanSrc}` : cleanSrc;
-  return `/api/thumbnail?path=${encodeURIComponent(imagePath)}&w=800`;
-}
 
 function EditorPageInner() {
   const router = useRouter();
@@ -66,10 +53,12 @@ function EditorPageInner() {
   const contentRef = useRef('');
   const baseMtimeRef = useRef(0);
 
-  // ref 동기화
-  useEffect(() => { contentRef.current = content; }, [content]);
-  useEffect(() => { baseMtimeRef.current = baseMtime; }, [baseMtime]);
-  useEffect(() => { savingRef.current = saving; }, [saving]);
+  // ref 동기화 — 각 대입이 멱등이라 하나의 effect로 묶어도 동작이 같다.
+  useEffect(() => {
+    contentRef.current = content;
+    baseMtimeRef.current = baseMtime;
+    savingRef.current = saving;
+  }, [content, baseMtime, saving]);
 
   // 파일 로드
   useEffect(() => {
@@ -178,6 +167,8 @@ function EditorPageInner() {
     }
     router.push(`/workspace/view?path=${encodeURIComponent(path)}`);
   }, [isDirty, path, router]);
+
+  const handleShareClose = useCallback(() => setShareOpen(false), []);
 
   // 파일명 추출
   const fileName = path.substring(path.lastIndexOf('/') + 1) || path;
@@ -296,7 +287,7 @@ function EditorPageInner() {
         filePath={path}
         fileName={fileName}
         open={shareOpen}
-        onClose={() => setShareOpen(false)}
+        onClose={handleShareClose}
       />
 
       {/* 분할 뷰: 에디터 + 미리보기 (모바일 세로 적층, md 이상 좌우 분할) */}
