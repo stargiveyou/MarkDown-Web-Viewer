@@ -163,7 +163,7 @@ npx vitest run -t "traversal"                     # 이름으로 단일 테스�
 
 ### 의존성 취약점 — `npm audit fix --force` 절대 금지
 
-`--force`는 **next를 9.3.3으로 다운그레이드**하려 한다. 남은 취약점은 transitive 위주이고, 직접 의존성 중 `archiver`(moderate)는 7.x 메이저 다운그레이드가 필요해 보류 중이다. 상세와 완화책은 [backlog.md](docs/plan/backlog.md) P1-11/12 참조.
+`--force`는 **next를 9.3.3으로 다운그레이드**하려 한다. 2026-12-13 기준 취약점 0건이다. 상위 수정본이 없는 transitive는 `--force` 대신 `package.json`의 `overrides`로 하위 패키지만 올려 해소한다. 상세와 완화책은 [backlog.md](docs/plan/backlog.md) P1-11/12 참조.
 
 ### 알려진 lint 경고
 
