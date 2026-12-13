@@ -13,6 +13,24 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import Module from 'node:module';
+
+// `server-only` 를 빈 모듈로 바꿔치기한다.
+//
+// `lib/trash.ts` 는 다른 서버 전용 모듈과 똑같이 `import 'server-only'` 로 시작한다.
+// 그 패키지는 Next 런타임 밖에서 불리면 "클라이언트 컴포넌트에서 import 됐다" 며
+// 예외를 던지므로, 평범한 node 프로세스인 이 CLI 에서는 그대로 두면 아무것도 못 한다.
+// 라이브러리에서 가드를 빼는 대신(앱에서는 그 가드가 맞다) 여기서만 무력화한다.
+//
+// tsx 는 이 파일을 CJS 로 옮기므로 ESM 로더 훅(`module.register`)이 아니라
+// `Module._load` 를 가로채야 실제로 걸린다.
+interface ModuleWithLoad {
+  _load(request: string, parent: unknown, isMain: boolean): unknown;
+}
+const moduleInternals = Module as unknown as ModuleWithLoad;
+const originalLoad = moduleInternals._load.bind(moduleInternals);
+moduleInternals._load = (request, parent, isMain) =>
+  request === 'server-only' ? {} : originalLoad(request, parent, isMain);
 
 // .env.local 로드 — 앱은 Next가 주입하지만 이 스크립트는 직접 읽어야 한다.
 const envFile = path.join(process.cwd(), '.env.local');
