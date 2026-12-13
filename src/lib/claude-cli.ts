@@ -328,7 +328,9 @@ export async function queryClaudeCli(userQuery: string): Promise<AiChatResult> {
     //
     // stdin 은 'ignore' 로 닫는다. 파이프로 열어두면 CLI 가 파이프 입력을 기다리며
     // 호출마다 3초를 그냥 버린다("no stdin data received in 3s").
-    const child = spawn(cliExecutable, args, {
+    //
+    // turbopackIgnore: 실행 파일과 cwd(MARKDOWN_ROOT)는 런타임 값이라 빌드 파일 트레이싱 대상이 아니다.
+    const child = spawn(/*turbopackIgnore: true*/ cliExecutable, args, {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: childEnv(),

@@ -172,8 +172,9 @@ export function resolveUnderRoot(userPath: string): string {
   }
 
   // 예약 디렉터리 차단. `Golf/../.mdws/x` 처럼 우회하는 표기도 resolve 뒤라 걸린다.
+  // turbopackIgnore: root는 런타임 MARKDOWN_ROOT(프로젝트 밖)라 파일 트레이싱 대상이 아니다.
   for (const reserved of RESERVED_DIRS) {
-    if (isInside(path.join(root, reserved), resolved)) {
+    if (isInside(path.join(/*turbopackIgnore: true*/ root, reserved), resolved)) {
       throw new PathSafetyError(`reserved directory: ${reserved}`);
     }
   }

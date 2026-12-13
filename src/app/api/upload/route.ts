@@ -241,7 +241,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     for (const { file, safeName } of prepared) {
       const data = Buffer.from(await file.arrayBuffer());
       const destination = await writeFileAtomically(targetDir, safeName, data);
-      const stat = await fs.stat(destination);
+      // turbopackIgnore: 런타임 MARKDOWN_ROOT 하위 경로라 빌드 파일 트레이싱 대상이 아니다.
+      const stat = await fs.stat(/*turbopackIgnore: true*/ destination);
 
       saved.push({
         name: path.basename(destination),
