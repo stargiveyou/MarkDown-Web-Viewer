@@ -105,6 +105,8 @@ async function ensureMermaid() {
       startOnLoad: false,
       theme: 'dark',
       securityLevel: 'strict',
+      // mermaid 12부터 기본 레이아웃이 ELK로 바뀌었다. 기존 문서의 배치가 달라지지 않도록 dagre를 유지한다.
+      layout: 'dagre',
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
     });
     mermaidInitialized = true;
