@@ -85,6 +85,8 @@ function redirectToLogin(): void {
   if (window.location.pathname === LOGIN_PATH) return;
 
   const back = `${window.location.pathname}${window.location.search}`;
+  // 컴포넌트 밖 유틸이라 useRouter를 쓸 수 없고, 세션 만료 시 클라이언트 상태를 버리려고 전체 리로드가 의도된 동작이다.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 401 시 의도된 하드 내비게이션
   window.location.assign(`${LOGIN_PATH}?${NEXT_PARAM}=${encodeURIComponent(back)}`);
 }
 
