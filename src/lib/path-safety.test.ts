@@ -33,6 +33,32 @@ import {
 let root = '';
 /** 루트 밖 — 탈출에 성공하면 도달하게 되는 디렉터리 */
 let outside = '';
+/**
+ * 파일 심볼릭 링크를 만들 수 있는지. Windows는 관리자 권한/개발자 모드 없이는 EPERM이다.
+ * macOS·Linux(운영 환경)에서는 항상 true이므로 그쪽에서는 모든 탈출 테스트가 돈다.
+ */
+let canFileSymlink = true;
+
+/**
+ * 디렉터리 링크. Windows에서는 권한 없이 만들 수 있는 junction을 쓴다.
+ * junction도 `realpath`가 대상으로 풀어 주므로 탈출 검증의 의미는 같다.
+ */
+async function linkDir(target: string, link: string): Promise<void> {
+  await fs.symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+/** 파일 링크. 권한 부족(EPERM)일 때만 false — 그 외 오류는 그대로 올린다. */
+async function tryLinkFile(target: string, link: string): Promise<boolean> {
+  try {
+    await fs.symlink(target, link, 'file');
+    return true;
+  } catch (error) {
+    if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+      return false;
+    }
+    throw error;
+  }
+}
 
 beforeAll(async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'mdws-pathsafety-'));
@@ -51,11 +77,14 @@ beforeAll(async () => {
 
   // --- 심볼릭 링크 3종 ---
   // (a) 루트 밖 파일을 가리키는 링크
-  await fs.symlink(path.join(outside, 'secret.txt'), path.join(root, 'escape-file.md'));
+  canFileSymlink = await tryLinkFile(
+    path.join(outside, 'secret.txt'),
+    path.join(root, 'escape-file.md'),
+  );
   // (b) 루트 밖 디렉터리를 가리키는 링크
-  await fs.symlink(outside, path.join(root, 'escape-dir'));
+  await linkDir(outside, path.join(root, 'escape-dir'));
   // (c) 루트 안을 가리키는 정상 링크 — 이건 허용돼야 한다
-  await fs.symlink(path.join(root, 'notes'), path.join(root, 'notes-alias'));
+  await linkDir(path.join(root, 'notes'), path.join(root, 'notes-alias'));
 
   // 경로 유틸이 참조하는 env를 임시 루트로 갈아끼운다.
   process.env.MARKDOWN_ROOT = root;
@@ -164,7 +193,9 @@ describe('resolveUnderRoot — 인코딩 traversal', () => {
 // ---------------------------------------------------------------------------
 
 describe('assertRealPathUnderRoot — 심볼릭 링크 탈출', () => {
-  it('루트 밖 파일을 가리키는 심볼릭 링크를 거부한다', async () => {
+  it('루트 밖 파일을 가리키는 심볼릭 링크를 거부한다', async (ctx) => {
+    // Windows에서 권한이 없어 파일 링크를 못 만든 경우에만 건너뛴다(운영 환경 macOS에서는 항상 실행).
+    if (!canFileSymlink) ctx.skip();
     // 문자열 수준으로는 완전히 정상인 경로다. 여기가 realpath 검사가 필요한 이유다.
     const resolved = resolveUnderRoot('escape-file.md');
     expect(resolved).toBe(path.join(root, 'escape-file.md'));

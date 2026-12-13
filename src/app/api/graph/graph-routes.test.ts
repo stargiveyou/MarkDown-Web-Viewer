@@ -39,6 +39,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // 백그라운드 증분 빌드가 끝나기 전에 닫으면 빌드가 DB를 다시 열어 Windows에서 rm이 EBUSY로 실패한다.
+  await waitForBuildForTest();
   closeDbForTest();
   resetServerEnvCacheForTest();
   await fs.rm(root, { recursive: true, force: true });

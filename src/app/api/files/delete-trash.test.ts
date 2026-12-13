@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetServerEnvCacheForTest } from '@/lib/env';
 import { closeLocksDbForTest, setDeleteLock } from '@/lib/delete-lock';
 import { closeTrashDbForTest, listTrash, trashDir } from '@/lib/trash';
+import { closeDbForTest, waitForBuildForTest } from '@/lib/search-index';
 import type { DeleteResponse } from '@/types/api';
 
 import { DELETE } from './route';
@@ -52,6 +53,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
   closeTrashDbForTest();
   closeLocksDbForTest();
+  // DELETE 라우트가 검색 색인(.mdws/search.db)도 연다. 닫지 않으면 Windows에서 rm이 EBUSY로 실패한다.
+  await waitForBuildForTest();
+  closeDbForTest();
   if (originalMarkdownRoot === undefined) delete process.env.MARKDOWN_ROOT;
   else process.env.MARKDOWN_ROOT = originalMarkdownRoot;
   resetServerEnvCacheForTest();

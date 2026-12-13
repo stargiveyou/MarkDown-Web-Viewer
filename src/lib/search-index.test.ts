@@ -63,7 +63,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  // DB 닫기 + 임시 디렉터리 정리
+  // DB 닫기 + 임시 디렉터리 정리.
+  // 첫 DB 연결이 백그라운드 증분 빌드를 띄우므로, 끝나기 전에 닫으면 빌드가 DB를 다시 연다.
+  // macOS는 열린 파일도 지워져 드러나지 않지만 Windows는 rm이 EBUSY로 실패한다.
+  await waitForBuildForTest();
   closeDbForTest();
   resetServerEnvCacheForTest();
 

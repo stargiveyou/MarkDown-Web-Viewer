@@ -151,7 +151,10 @@ export function getServerEnv(): ServerEnv {
   const rootRaw = readRequired('MARKDOWN_ROOT', problems);
   let markdownRoot = '';
   if (rootRaw !== '') {
-    if (!rootRaw.startsWith('/')) {
+    // POSIX 절대 경로(`/…`) 또는 Windows 드라이브 절대 경로(`C:\…`, `C:/…`)만 받는다.
+    // `path.isAbsolute()`는 아래 주석의 미들웨어 번들 문제 때문에 쓰지 않는다.
+    // 드라이브 없는 `\foo`나 UNC는 현재 드라이브 의존·네트워크 경로라 거부한다.
+    if (!rootRaw.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(rootRaw)) {
       problems.push('MARKDOWN_ROOT: 절대 경로여야 합니다');
     } else {
       // 여기서는 **정규화하지 않고** 원본을 그대로 보관한다.

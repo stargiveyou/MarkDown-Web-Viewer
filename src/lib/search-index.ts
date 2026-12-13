@@ -497,7 +497,11 @@ export function initIndex(): void {
 
   indexingInProgress = true;
 
-  buildPromise = incrementalBuild()
+  // incrementalBuild()를 한 틱 미뤄 시작한다. 바로 호출하면 첫 await 전에 ensureDb()가
+  // initIndex()를 다시 부르는데, 그 시점엔 buildPromise가 아직 비어 있어 빌드가 하나 더
+  // 겹쳐 돈다(아무도 기다리지 않는 두 번째 빌드 — DB를 닫은 뒤 다시 여는 원인).
+  buildPromise = Promise.resolve()
+    .then(incrementalBuild)
     .catch((error) => {
       console.error('[search-index] incremental build failed:', error);
     })

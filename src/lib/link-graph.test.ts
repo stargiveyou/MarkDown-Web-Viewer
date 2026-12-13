@@ -43,6 +43,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // 백그라운드 증분 빌드가 끝나기 전에 닫으면 빌드가 DB를 다시 열어 Windows에서 rm이 EBUSY로 실패한다.
+  await waitForBuildForTest();
   closeDbForTest();
   resetServerEnvCacheForTest();
   resetLinkGraphCacheForTest();
@@ -183,6 +185,7 @@ describe('마이그레이션 — 링크 테이블 도입 전 색인', () => {
     expect(getLinksFor('b.md').backlinks).toHaveLength(1);
 
     // 옛 색인 흉내: 링크와 버전 기록을 지운다 (docs_meta의 mtime은 그대로 → 증분 빌드는 건너뛸 상황)
+    await waitForBuildForTest();
     closeDbForTest();
     resetLinkGraphCacheForTest();
     const raw = new Database(path.join(root, '.mdws', 'search.db'));
