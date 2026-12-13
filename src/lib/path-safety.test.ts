@@ -236,6 +236,48 @@ describe('resolveUnderRoot — 정상 경로', () => {
   });
 });
 
+describe('resolveUnderRoot — 예약 디렉터리(.mdws)', () => {
+  // `.mdws`는 뷰어 상태 저장소(search.db·locks.db·휴지통 등)다. 목록·색인은 점
+  // 접두사라 순회하지 않지만, path로 직접 지정하는 길이 열려 있으면 DB를 내려받거나
+  // 휴지통을 다시 삭제할 수 있다.
+  it('.mdws 자신을 거부한다', () => {
+    expect(() => resolveUnderRoot('.mdws')).toThrow(PathSafetyError);
+  });
+
+  it('.mdws 하위 DB 경로를 거부한다', () => {
+    expect(() => resolveUnderRoot('.mdws/search.db')).toThrow(PathSafetyError);
+    expect(() => resolveUnderRoot('.mdws/locks.db')).toThrow(PathSafetyError);
+  });
+
+  it('휴지통 경로를 거부한다 — 휴지통을 다시 삭제할 수 없게', () => {
+    expect(() => resolveUnderRoot('.mdws/trash')).toThrow(PathSafetyError);
+    expect(() => resolveUnderRoot('.mdws/trash/20261119-171200-aa11bb/doc.md')).toThrow(
+      PathSafetyError,
+    );
+  });
+
+  it('우회 표기도 resolve 후 걸린다', () => {
+    expect(() => resolveUnderRoot('notes/../.mdws/search.db')).toThrow(PathSafetyError);
+    expect(() => resolveUnderRoot('./.mdws/trash')).toThrow(PathSafetyError);
+    expect(() => resolveUnderRoot(encodeURIComponent('.mdws') + '/search.db')).toThrow(
+      PathSafetyError,
+    );
+  });
+
+  it('이름이 비슷하지만 다른 폴더는 막지 않는다', () => {
+    expect(resolveUnderRoot('.mdws-backup/note.md')).toBe(
+      path.join(root, '.mdws-backup', 'note.md'),
+    );
+    expect(resolveUnderRoot('mdws/note.md')).toBe(path.join(root, 'mdws', 'note.md'));
+  });
+
+  it('.thumbcache는 막지 않는다 — 썸네일 라우트가 쓰는 경로다', () => {
+    expect(resolveUnderRoot('.thumbcache/abc.webp')).toBe(
+      path.join(root, '.thumbcache', 'abc.webp'),
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 6. toSubpath — 절대 경로 역노출 방지 (보안 불변식 8)
 // ---------------------------------------------------------------------------

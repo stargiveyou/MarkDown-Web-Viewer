@@ -47,6 +47,18 @@ const MAX_DECODE_PASSES = 5;
 /** 경로 문자열 전체 길이 상한. 비정상적으로 긴 입력을 조기에 끊는다. */
 const MAX_PATH_LENGTH = 4096;
 
+/**
+ * 사용자 경로가 들어갈 수 없는 루트 하위 디렉터리.
+ *
+ * `.mdws`는 뷰어 자신의 상태 저장소다 — 검색 색인(search.db), 삭제 Lock(locks.db),
+ * 읽음 기록(reads.db), 업로드 이력(uploads.db), 푸시 구독(push.db), 그리고 휴지통
+ * (`trash/`). 목록·다운로드·색인은 점 접두사라 이미 건너뛰지만, 그건 *순회*만
+ * 막는다. `?path=.mdws/...`로 직접 지정하면 `resolveUnderRoot`는 "루트 안"이라며
+ * 통과시켰다. 그 구멍으로는 DB를 내려받거나 지울 수 있고, 휴지통을 다시 삭제해
+ * 휴지통 안에 휴지통이 생긴다. 순회 규칙과 별개로 여기서 한 번 더 닫는다.
+ */
+const RESERVED_DIRS = ['.mdws'];
+
 /** 파일명 길이 상한(바이트). 대부분의 파일시스템 한계가 255다. */
 const MAX_FILENAME_BYTES = 255;
 
@@ -157,6 +169,13 @@ export function resolveUnderRoot(userPath: string): string {
   // 최후의 관문. 문자열 검사를 모두 빠져나온 입력도 여기서 걸린다.
   if (!isInside(root, resolved)) {
     throw new PathSafetyError('escapes root');
+  }
+
+  // 예약 디렉터리 차단. `Golf/../.mdws/x` 처럼 우회하는 표기도 resolve 뒤라 걸린다.
+  for (const reserved of RESERVED_DIRS) {
+    if (isInside(path.join(root, reserved), resolved)) {
+      throw new PathSafetyError(`reserved directory: ${reserved}`);
+    }
   }
 
   return resolved;

@@ -20,7 +20,8 @@
     "test:watch": "vitest",
     "hash-password": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/scripts/hash-password.mts",
     "generate-vapid-keys": "web-push generate-vapid-keys",
-    "rebuild-index": "tsx src/scripts/rebuild-index.mts"
+    "rebuild-index": "tsx src/scripts/rebuild-index.mts",
+    "trash": "tsx src/scripts/trash.mts"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

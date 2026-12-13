@@ -374,6 +374,14 @@ export interface DeleteResponse {
   /** 삭제된 항목의 MARKDOWN_ROOT 기준 상대 경로. */
   subpath: string;
   name: string;
+  /**
+   * 휴지통 항목 식별자.
+   *
+   * 삭제는 하드 삭제가 아니라 `.mdws/trash/` 로의 이동이다. 이 값이 복원 단위다.
+   */
+  trashId: string;
+  /** 휴지통으로 옮긴 시각(epoch ms). */
+  trashedAt: number;
 }
 
 // ---------------------------------------------------------------------------

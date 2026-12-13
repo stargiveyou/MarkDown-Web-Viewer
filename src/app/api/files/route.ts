@@ -39,6 +39,7 @@ import {
 } from '@/lib/delete-lock';
 import { getUnreadSubpaths } from '@/lib/read-tracker';
 import { removeDirectoryFromIndex, removeFromIndex } from '@/lib/search-index';
+import { moveToTrash } from '@/lib/trash';
 import type { DeleteResponse, FileEntry, FilesResponse, SortKey } from '@/types/api';
 
 export const runtime = 'nodejs';
@@ -342,7 +343,11 @@ export async function GET(request: Request): Promise<NextResponse> {
 }
 
 // ---------------------------------------------------------------------------
-// DELETE /api/files?path= — 파일 또는 폴더를 디스크에서 삭제한다.
+// DELETE /api/files?path= — 파일 또는 폴더를 휴지통으로 옮긴다.
+//
+// 디스크에서 지우지 않는다. `.mdws/trash/` 로 이동시키므로 뷰어·검색·Doc-Index
+// 에서는 사라지지만 파일은 남아 있고, 실제 삭제는 `purgeTrashOlderThan()` 을
+// 명시적으로 호출할 때만 일어난다. 배경은 `lib/trash.ts` 주석 참고.
 // ---------------------------------------------------------------------------
 
 export async function DELETE(request: Request): Promise<NextResponse> {
@@ -385,25 +390,21 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       }
     }
 
-    // --- 삭제 수행 ---
-    if (isDirectory) {
-      await fs.rm(absolutePath, { recursive: true, force: true });
+    // --- 휴지통으로 이동 ---
+    // 이동이 실패하면 아래 색인·잠금 정리로 넘어가지 않는다. 파일이 제자리에
+    // 남아 있는데 색인에서만 지우면 뷰어에서 보이지 않는 유령 문서가 된다.
+    const trashed = await moveToTrash(absolutePath, subpath, isDirectory);
 
-      // 검색 색인에서 해당 디렉터리 하위 모든 항목 일괄 제거 (best-effort)
-      try {
+    // --- 검색 색인 정리 (best-effort) ---
+    // 색인이 남아도 파일은 이미 옮겨졌으므로 삭제 자체는 성공이다.
+    try {
+      if (isDirectory) {
         removeDirectoryFromIndex(subpath);
-      } catch (indexError) {
-        console.error('[files:delete] index cleanup failed:', indexError);
-      }
-    } else {
-      await fs.rm(absolutePath);
-
-      // 검색 색인에서 제거 (best-effort)
-      try {
+      } else {
         removeFromIndex(subpath);
-      } catch (indexError) {
-        console.error('[files:delete] index cleanup failed:', indexError);
       }
+    } catch (indexError) {
+      console.error('[files:delete] index cleanup failed:', indexError);
     }
 
     // 잠금 기록 정리 (best-effort) — 같은 경로에 새 파일이 생겼을 때
@@ -414,7 +415,13 @@ export async function DELETE(request: Request): Promise<NextResponse> {
       console.error('[files:delete] lock cleanup failed:', lockError);
     }
 
-    const response: DeleteResponse = { ok: true, subpath, name };
+    const response: DeleteResponse = {
+      ok: true,
+      subpath,
+      name,
+      trashId: trashed.id,
+      trashedAt: trashed.deletedAt,
+    };
     return NextResponse.json(response);
   } catch (error) {
     if (error instanceof PathSafetyError) {
