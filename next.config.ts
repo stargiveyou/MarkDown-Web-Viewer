@@ -4,7 +4,7 @@ import type { NextConfig } from 'next';
  * 프록시(구 middleware) 계층이 버퍼링할 요청 바디 상한.
  *
  * **왜 필요한가 (backend-dev / Stage 1)**
- * `src/middleware.ts`의 매처가 `/api/upload`를 포함하므로, Next는 프록시 단계에서 요청 바디를
+ * `src/proxy.ts`의 매처가 `/api/upload`를 포함하므로, Next는 프록시 단계에서 요청 바디를
  * 버퍼링한다. 이때 기본 상한이 **10MB**라서 그보다 큰 업로드는 바디가 **잘린 채** 라우트에 도달하고,
  * `formData()` 파싱이 깨져 413 대신 "Invalid form data"(400)가 나갔다(실서버 curl로 재현·확인).
  * `UPLOAD_MAX_BYTES`가 10MB를 넘는 순간 업로드 정책이 조용히 무력화되는 셈이다.

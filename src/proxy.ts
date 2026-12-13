@@ -1,5 +1,5 @@
 /**
- * 인증 미들웨어 — 보안 불변식 1.
+ * 인증 프록시(구 `middleware.ts`) — 보안 불변식 1.
  *
  * **모든** 페이지와 `/api` 라우트를 세션으로 보호한다.
  * 예외는 단 두 가지다:
@@ -11,10 +11,11 @@
  *   - 그 외 페이지 → `/login?next=<원래경로>` 리다이렉트
  *
  * ## 런타임
- * `export const runtime = 'nodejs'`가 **필수**다.
- * 세션 검증이 `node:crypto`의 `createHmac`/`timingSafeEqual`을 쓰고,
+ * Node.js 런타임이어야 한다. 세션 검증이 `node:crypto`의 `createHmac`/`timingSafeEqual`을 쓰고,
  * `getServerEnv()`가 `process.env`를 읽기 때문이다(Edge 런타임에서는 둘 다 불가).
- * Next 16은 middleware의 Node 런타임을 정식 지원한다.
+ * Next 16의 `proxy`는 **항상 Node.js로 실행**되며, 오히려 `export const runtime`을 선언하면
+ * 빌드가 실패한다("Route segment config is not allowed in Proxy file"). 그래서 선언하지 않는다.
+ * (2026-12-13 `middleware` → `proxy` 컨벤션 이관)
  *
  * 담당: security-auth / Stage 1
  */
@@ -23,8 +24,6 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import type { ApiError } from '@/types/api';
 import { SESSION_COOKIE, verifySessionCookie } from '@/lib/session';
-
-export const runtime = 'nodejs';
 
 /** 로그인 페이지 경로. 무인증 접근을 허용하는 유일한 페이지. */
 const LOGIN_PAGE = '/login';
@@ -83,7 +82,7 @@ function isCrossSiteRequest(request: NextRequest): boolean {
   }
 }
 
-export async function middleware(request: NextRequest): Promise<NextResponse> {
+export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname, search } = request.nextUrl;
   const isApi = pathname === '/api' || pathname.startsWith('/api/');
 
@@ -137,7 +136,7 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
  * 매처 — **기본은 전부 보호**, 정적 자산만 제외한다.
  *
  * 제외 대상:
- *   - `_next/static`, `_next/image` : 빌드 산출물. 시크릿이 없고 미들웨어를 태우면 느려진다.
+ *   - `_next/static`, `_next/image` : 빌드 산출물. 시크릿이 없고 프록시를 태우면 느려진다.
  *   - `monaco/` : self-host한 Monaco 에디터 정적 자산(public/monaco/vs). 공개 라이브러리라 시크릿이 없다.
  *   - `pdfjs/`  : self-host한 pdf.js 워커·CMap·폰트(public/pdfjs). 역시 공개 라이브러리이며,
  *     워커는 `new Worker()`로 로드되므로 리다이렉트가 끼면 PDF가 열리지 않는다.

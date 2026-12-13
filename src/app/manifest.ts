@@ -4,7 +4,7 @@ import type { MetadataRoute } from 'next';
  * PWA 매니페스트 — `/manifest.webmanifest`로 제공된다(Next 내장 규약).
  *
  * iOS는 `display: standalone`인 웹 앱을 **홈 화면에 추가했을 때만** Web Push를 허용한다(16.4+).
- * 로그인 전에도 받아야 하므로 미들웨어 매처에서 이 경로를 정확히 제외한다(`src/middleware.ts`).
+ * 로그인 전에도 받아야 하므로 프록시 매처에서 이 경로를 정확히 제외한다(`src/proxy.ts`).
  * 시크릿·사용자 데이터를 넣지 않는다.
  */
 export default function manifest(): MetadataRoute.Manifest {

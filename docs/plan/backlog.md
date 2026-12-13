@@ -66,7 +66,7 @@ Stage 1~5(필수 로드맵) 완료 (2026-07-25). 현재 진행 중인 것은 **�
 | 3 | ngrok Traffic Policy 실적용 | 무료 플랜 Basic Auth + 정적 도메인 예약. 배포 시점에 진행 (운영체제/외부 계정 관련 → 사용자 확인 필요) |
 | 4 | 상주 프로세스 관리 | `next start` 무한 상주 방식(launchd / pm2 등) 미정. 배포 시점 결정 |
 | ~~5~~ | ~~SVG 저장형 XSS 대응~~ | ✅ 2026-07-24 **결정: SVG는 `<img>`로만 렌더** (D2-1). `ALLOWED_EXTENSIONS`에서 제거하지 않고, 업로드/저장은 허용하되 뷰어/에디터에서 `<img>` 태그로만 표시한다. `<img>` 태그는 SVG 내부 스크립트를 실행하지 않으므로 XSS가 성립하지 않는다. sanitize 의존성 불필요. [stage-2-tasks.md](stage-2-tasks.md) D2-1 참조. 출처: [security-stage-1-validation.md](../valid/security-stage-1-validation.md) T-22 |
-| 6 | `middleware` → `proxy` 파일 컨벤션 이관 | Next 16이 `middleware` 컨벤션을 deprecated 처리(빌드 경고 1건). 동작에는 영향 없으나 계획 문서의 산출물명 변경을 수반해 `tech-lead` 판단 필요. 출처: [security-stage-1-decisions.md](../agent-work/security-stage-1-decisions.md) D-5 |
+| ~~6~~ | ~~`middleware` → `proxy` 파일 컨벤션 이관~~ | ✅ 2026-12-13 **사용자 결정으로 이관**. `src/middleware.ts` → `src/proxy.ts`, 함수명 `proxy`, `export const runtime` 제거(proxy는 항상 Node.js이며 선언 시 빌드 실패). 매처·인증 로직 불변. 출처: [security-stage-1-decisions.md](../agent-work/security-stage-1-decisions.md) D-5 |
 | 7 | 개발용 임시 비밀번호 교체 | 인터넷 노출 **전** 필수. `npm run hash-password`. 현재 값은 [stage-1-security-complete.md](../complete-work/stage-1-security-complete.md) §2 참조 |
 | 8 | XHR `withCredentials` 미설정 | `src/lib/fetcher.ts:162-163` — `apiUpload`의 XHR에 `withCredentials = true` 미설정. same-origin에서는 문제없으나 ngrok 도메인에서 cross-origin으로 판정될 경우 업로드 401 실패 가능. 출처: [optimize-stage-1-report.md](../valid/optimize-stage-1-report.md) |
 | 9 | Toaster useEffect ref 타이밍 | `src/components/ui/Toaster.tsx:56` — StrictMode 이중 실행 시 `timerMap` ref 정리 타이밍 이슈. 프로덕션에서는 발생 안 함. 출처: [optimize-stage-1-report.md](../valid/optimize-stage-1-report.md) |

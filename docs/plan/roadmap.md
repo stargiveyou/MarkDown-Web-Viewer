@@ -22,7 +22,7 @@
 | 상태 | 작업 | 담당 | 산출물 |
 |------|------|------|--------|
 | ✅ | 경로 안전 유틸 + traversal 유닛 테스트 | security-auth | `src/lib/path-safety.ts` |
-| ✅ | 세션 미들웨어 (전 페이지·API 보호) | security-auth | `src/middleware.ts` |
+| ✅ | 세션 미들웨어 (전 페이지·API 보호) | security-auth | `src/proxy.ts` (구 `src/middleware.ts`, 2026-12-13 이관) |
 | ✅ | Rate limiter (upload / share) | security-auth | `src/lib/rate-limit.ts` |
 | ✅ | `POST /api/auth/login` (timing-safe) / `logout` | backend-dev | 라우트 핸들러 |
 | ✅ | `POST /api/upload` — 검증 + atomic write | backend-dev | 라우트 핸들러 |

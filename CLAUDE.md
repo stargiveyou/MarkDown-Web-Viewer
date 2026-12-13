@@ -80,7 +80,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 모든 코드에 무조건 적용된다. 하나라도 미충족이면 해당 단계는 완료가 아니다.
 
 1. `/api/auth/login`을 제외한 **모든 페이지·API가 세션 보호**. 401 → `/login` 리다이렉트
-   (예외는 미들웨어 매처의 정적 자산뿐 — 빌드 산출물, Monaco, 이미지 확장자, PWA용 `/manifest.webmanifest`·`/sw.js`. 사용자 데이터는 절대 `public/`에 두지 않는다)
+   (세션 보호는 `src/proxy.ts`(Next 16 프록시, 구 middleware)가 담당. 예외는 프록시 매처의 정적 자산뿐 — 빌드 산출물, Monaco, 이미지 확장자, PWA용 `/manifest.webmanifest`·`/sw.js`. 사용자 데이터는 절대 `public/`에 두지 않는다)
 2. 모든 `path` 파라미터는 `path.resolve()` 후 `MARKDOWN_ROOT` 하위임을 검증하는 **단일 유틸**을 경유 (files/upload/file-content/thumbnail 전부). `../`, 절대경로, 심볼릭 링크 탈출, 인코딩 우회를 유닛 테스트로 검증
 3. 업로드 검증: 크기 상한(413), 확장자 화이트리스트(415), 파일명 새니타이즈
 4. **Atomic write**: 업로드·에디터 저장 모두 임시 파일 → `rename`
