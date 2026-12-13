@@ -31,7 +31,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### 기술 스택 (Stage 0에서 버전 확정)
 - **Node 22.23.1** (`~/.local/node-v22.23.1-darwin-x64`, PATH 최상단 `~/.local/bin` 경유) — 시스템 v19는 그대로 남아 있다
-- Next.js 16.2.11 (App Router, Turbopack) + React 19 + TypeScript
+- Next.js 16.5.1 (App Router, Turbopack) — 2026-12-13 16.2.11에서 보안 패치로 승급 + React 19 + TypeScript
 - **Tailwind v4** — v3와 달리 config 파일이 아니라 `src/app/globals.css`에서 `@plugin`으로 플러그인을 등록한다
 - Vitest 4 (테스트 러너)
 - `@monaco-editor/react` (편집), `react-markdown` + `remark-gfm` + `rehype-highlight` (렌더)
@@ -163,7 +163,7 @@ npx vitest run -t "traversal"                     # 이름으로 단일 테스�
 
 ### 의존성 취약점 — `npm audit fix --force` 절대 금지
 
-`--force`는 **next를 9.3.3으로 다운그레이드**하려 한다. 현재 취약점 3건(sharp/postcss/dompurify)은 전부 next·monaco 내부 transitive이며 상위 수정본이 아직 없다. 직접 의존성은 모두 최신이다. 상세와 완화책은 [backlog.md](docs/plan/backlog.md) P1-11/12 참조.
+`--force`는 **next를 9.3.3으로 다운그레이드**하려 한다. 남은 취약점은 transitive 위주이고, 직접 의존성 중 `archiver`(moderate)는 7.x 메이저 다운그레이드가 필요해 보류 중이다. 상세와 완화책은 [backlog.md](docs/plan/backlog.md) P1-11/12 참조.
 
 ### 알려진 lint 경고
 

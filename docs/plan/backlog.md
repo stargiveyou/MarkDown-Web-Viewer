@@ -51,8 +51,8 @@ Stage 1~5(필수 로드맵) 완료 (2026-07-25). 현재 진행 중인 것은 **�
 
 | # | 항목 | 내용 |
 |---|------|------|
-| 11 | next 번들 sharp 0.35+ 승급 추적 | next 16.2.11이 sharp@0.34.5를 번들하며 libvips CVE 4건(high) 보유. 현재 `images.unoptimized: true`로 경로 차단 중. next 업데이트 시 재검토하고 차단 해제 여부 판단 |
-| 12 | `npm audit fix --force` **금지** 규칙 | next를 9.3.3으로 다운그레이드하려 함. 실행 시 프로젝트 파괴. 취약점 3건은 전부 transitive이며 상위 수정본 미출시 |
+| ~~11~~ | ~~next 번들 sharp 0.35+ 승급 추적~~ | ~~2026-12-13 **해소**. next 16.2.11 → 16.5.1(critical 권고 대응)로 올리며 번들 sharp가 0.35.6으로 dedupe됨. `images.unoptimized: true`는 설계상 이유(썸네일은 `/api/thumbnail` 전담)로 유지~~ |
+| 12 | `npm audit fix --force` **금지** 규칙 | next를 9.3.3으로 다운그레이드하려 함. 실행 시 프로젝트 파괴. 2026-12-13 기준 잔여 23건은 전부 transitive이며(`archiver`는 7.x 메이저 다운그레이드가 필요해 보류), 대부분 개발 도구 경로 |
 | ~~20~~ | ~~appUrl proto 헤더 검증 추가~~ | ~~2026-07-25 **Stage 5에서 해소**. `upload/route.ts:79-83`과 `share/notify/route.ts:45-49`에 `sanitizeProto()` 적용. `'http'`/`'https'`만 허용, 그 외 `'https'`로 대체. 출처: [optimize-stage-4-report.md](../valid/optimize-stage-4-report.md) SEC-1~~ |
 
 ---
