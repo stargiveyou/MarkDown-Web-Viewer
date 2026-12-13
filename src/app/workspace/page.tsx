@@ -25,7 +25,7 @@ import { UploadHistoryModal } from '@/components/workspace/UploadHistoryModal';
 import { BottomAiPanel } from '@/components/workspace/BottomAiPanel';
 import { SvgFileViewer, buildImageUrl, isSvgSource } from '@/components/workspace/SvgViewer';
 import { emitToast } from '@/components/ui/toast-bus';
-import { apiFetch, toApiRequestError } from '@/lib/fetcher';
+import { apiFetch, cacheModeAfterChange, toApiRequestError } from '@/lib/fetcher';
 import { clearUploadLog, refreshUploadLog, useUploadLog } from '@/lib/upload-log-store';
 import { openInNewWindow, openPdfViewer, openViewer, viewerHrefFor } from '@/lib/viewer-nav';
 import type { UploadLogEntry } from '@/lib/upload-log';
@@ -40,6 +40,7 @@ import type {
   TagCount,
   TagsResponse,
 } from '@/types/api';
+import { TAGS_MAX_AGE_SEC } from '@/types/api';
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'mtime', label: '수정일' },
@@ -158,7 +159,11 @@ function WorkspacePageInner() {
   useEffect(() => {
     (async () => {
       try {
-        const data = await apiFetch<TagsResponse>('/api/tags');
+        // 서버가 30초 캐시를 허용한다. 업로드·이동·삭제 직후(refreshKey 변경)에는
+        // cacheModeAfterChange가 'no-cache'를 돌려줘 새 태그가 바로 보인다.
+        const data = await apiFetch<TagsResponse>('/api/tags', {
+          cache: cacheModeAfterChange(TAGS_MAX_AGE_SEC),
+        });
         setTags(data.tags);
       } catch {
         // 태그 로딩 실패는 치명적이지 않음

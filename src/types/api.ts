@@ -246,6 +246,12 @@ export interface SearchResponse {
 /** snippet() 하이라이트 마커. 백엔드와 프론트가 동일 값을 써야 한다. */
 export const SNIPPET_MARK = { open: '[[hl]]', close: '[[/hl]]' } as const;
 
+/**
+ * 검색 응답 브라우저 캐시 수명(초). 서버는 `Cache-Control: private, max-age=`로 보내고,
+ * 프론트는 내용 변경 후 이 시간 안이면 `cache: 'no-cache'`로 우회한다(backlog P2-17).
+ */
+export const SEARCH_MAX_AGE_SEC = 5;
+
 // ---------------------------------------------------------------------------
 // 태그 — GET /api/tags
 // ---------------------------------------------------------------------------
@@ -258,6 +264,9 @@ export interface TagCount {
 export interface TagsResponse {
   tags: TagCount[];
 }
+
+/** 태그 응답 브라우저 캐시 수명(초). `SEARCH_MAX_AGE_SEC`와 같은 방식(backlog P2-17). */
+export const TAGS_MAX_AGE_SEC = 30;
 
 // ---------------------------------------------------------------------------
 // 파일 버전 — GET /api/file-versions?path=

@@ -12,8 +12,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search, Loader2, X } from 'lucide-react';
-import { apiFetch } from '@/lib/fetcher';
+import { apiFetch, cacheModeAfterChange } from '@/lib/fetcher';
 import type { SearchResult, SearchResponse } from '@/types/api';
+import { SEARCH_MAX_AGE_SEC } from '@/types/api';
 
 export interface SearchBarProps {
   /** 검색 결과를 부모에 전달. 결과가 있으면 부모가 GridView 대신 SearchResults를 렌더. */
@@ -52,6 +53,8 @@ export function SearchBar({ onResults, onClear }: SearchBarProps) {
       try {
         const data = await apiFetch<SearchResponse>(
           `/api/search?q=${encodeURIComponent(q)}`,
+          // 서버가 5초 캐시를 허용한다. 저장·업로드 직후(다른 창 포함)에는 캐시를 건너뛴다.
+          { cache: cacheModeAfterChange(SEARCH_MAX_AGE_SEC) },
         );
         // 이미 다음 요청이 나갔으면 이 결과는 무시
         if (reqIdRef.current !== id) return;

@@ -19,7 +19,7 @@ import { NextResponse } from 'next/server';
 
 import { apiError, internalError } from '@/lib/api-response';
 import { isIndexing, search } from '@/lib/search-index';
-import type { SearchResponse } from '@/types/api';
+import { SEARCH_MAX_AGE_SEC, type SearchResponse } from '@/types/api';
 
 export const runtime = 'nodejs';
 
@@ -38,7 +38,11 @@ export async function GET(request: Request): Promise<NextResponse> {
       results,
       ...(isIndexing() ? { indexing: true } : {}),
     };
-    return NextResponse.json(response);
+    // 같은 검색어 재입력 시 왕복을 줄인다(backlog P2-17). 세션 보호 응답이라 private(공유 캐시 금지).
+    // 저장·업로드 직후에는 프론트가 cache: 'no-cache'로 우회한다(fetcher의 cacheModeAfterChange).
+    // 색인 구축 중인 불완전한 결과는 캐시하지 않는다.
+    const cacheControl = response.indexing ? 'no-store' : `private, max-age=${SEARCH_MAX_AGE_SEC}`;
+    return NextResponse.json(response, { headers: { 'Cache-Control': cacheControl } });
   } catch (error) {
     return internalError('search', error);
   }

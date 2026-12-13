@@ -77,7 +77,7 @@ Stage 1~5(필수 로드맵) 완료 (2026-07-25). 현재 진행 중인 것은 **�
 | ~~14~~ | ~~에디터 ref 동기화 useEffect 통합~~ | ✅ 2026-12-14 **해소**. 세 대입을 effect 하나로 |
 | ~~15~~ | ~~search-index prepared statement 캐싱 + N+1 JOIN 통합~~ | ✅ 2026-12-14 **해소**. DB 연결 객체 키 `WeakMap` statement 캐시(재연결 시 자동 초기화), `search()`는 `docs_meta` LEFT JOIN 1쿼리 |
 | ~~16~~ | ~~ensureDb()/initIndex() 순환 의존 정리~~ | ✅ 2026-12-13 **해소**. 재진입으로 증분 빌드가 이중으로 돌던 실제 버그를 `initIndex()`의 한 틱 지연 시작으로 수정(`535c75c`). 추가 리팩터링 불필요 |
-| 17 | /api/search, /api/tags Cache-Control 헤더 추가 | **2026-12-14 보류**. 적용해 보니 업로드 후 `refreshKey`로 다시 부르는 태그 목록이 최대 30초, 저장 직후 검색이 최대 5초 옛 결과를 보여 줘서 되돌렸다. 하려면 프론트의 갱신 요청에 `cache: 'no-cache'`를 함께 넣어야 한다. 출처: [optimize-stage-3-report.md](../valid/optimize-stage-3-report.md) S-4 |
+| ~~17~~ | ~~/api/search, /api/tags Cache-Control 헤더 추가~~ | ✅ 2026-12-14 **해소**. 서버: 검색 `private, max-age=5`, 태그 `private, max-age=30`(색인 구축 중엔 `no-store`), 수명 상수는 `src/types/api.ts`의 `SEARCH_MAX_AGE_SEC`/`TAGS_MAX_AGE_SEC`. 프론트: 변경 요청(`apiFetch` GET/HEAD 외·`apiUpload`)이 성공하면 시각을 localStorage에 남기고(에디터 새 창과 공유), 그 수명 안의 검색·태그 조회는 `cache: 'no-cache'`로 우회(`cacheModeAfterChange`). 업로드·저장 직후 옛 결과가 보이던 문제 없이 재입력·재방문만 캐시된다 |
 | ~~18~~ | ~~workspace/page.tsx 콜백 미메모이징~~ | ✅ 2026-12-14 **해소**. 핸들러 5개 `useCallback` |
 | ~~19~~ | ~~ShareModal 링크 복사 버튼 disabled 시각적 피드백 누락~~ | ✅ 2026-12-14 **해소** |
 | ~~21~~ | ~~stat EPERM/EACCES를 500으로 구분~~ | ✅ 2026-12-14 **해소**. ENOENT/ENOTDIR만 400, 그 외 `internalError` 500(사유는 서버 로그만) |

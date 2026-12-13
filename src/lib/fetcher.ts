@@ -101,6 +101,62 @@ function handleStatusSideEffects(code: ApiErrorCode, message: string, toastOn429
   }
 }
 
+// ---------------------------------------------------------------------------
+// 짧은 응답 캐시와 내용 변경 직후의 신선도 (backlog P2-17)
+// ---------------------------------------------------------------------------
+
+/**
+ * 마지막으로 내용을 바꾼 시각을 창끼리 공유하는 localStorage 키.
+ * 에디터는 새 창에서 열리므로(같은 origin) 메모리 변수만으로는 워크스페이스 창이 모른다.
+ */
+const CONTENT_CHANGED_KEY = 'mdws:content-changed-at';
+
+/** localStorage를 못 쓰는 환경(사파리 사생활 보호 모드 등)용 같은 창 안 기록. */
+let contentChangedAtInMemory = 0;
+
+/**
+ * 저장·업로드·이동·삭제 같은 변경이 성공했음을 기록한다.
+ * `apiFetch`(GET/HEAD 외)와 `apiUpload`가 성공 시 자동으로 부른다.
+ */
+export function markContentChanged(now: number = Date.now()): void {
+  contentChangedAtInMemory = now;
+  try {
+    window.localStorage.setItem(CONTENT_CHANGED_KEY, String(now));
+  } catch {
+    // 저장소를 못 쓰면 같은 창 안에서만 유효하다.
+  }
+}
+
+function lastContentChangedAt(): number {
+  let stored = 0;
+  try {
+    stored = Number(window.localStorage.getItem(CONTENT_CHANGED_KEY)) || 0;
+  } catch {
+    // 무시 — 메모리 기록만 쓴다.
+  }
+  return Math.max(contentChangedAtInMemory, stored);
+}
+
+/**
+ * 서버가 `Cache-Control: private, max-age=<maxAgeSec>`로 주는 GET 응답(`/api/search`, `/api/tags`)을
+ * 부를 때 쓴다. 최근 `maxAgeSec`초 안에 내용이 바뀌었으면 `'no-cache'`를 돌려줘
+ * 브라우저 캐시를 건너뛰고 서버에 다시 묻게 한다. 그 밖에는 `undefined`(기본 캐시 동작).
+ *
+ * 이렇게 해야 같은 검색어 재입력·페이지 재방문은 캐시로 빨라지면서,
+ * 업로드·저장 직후에는 옛 태그·검색 결과가 보이지 않는다.
+ */
+export function cacheModeAfterChange(
+  maxAgeSec: number,
+  now: number = Date.now(),
+): RequestCache | undefined {
+  return now - lastContentChangedAt() < maxAgeSec * 1000 ? 'no-cache' : undefined;
+}
+
+function isMutation(init?: RequestInit): boolean {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  return method !== 'GET' && method !== 'HEAD';
+}
+
 function buildHeaders(init?: RequestInit): Headers {
   const headers = new Headers(init?.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
@@ -143,6 +199,10 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
     throw new ApiRequestError(code, message);
   }
 
+  // 변경 요청이 성공했으면 짧게 캐시된 검색·태그 응답을 다음 조회에서 건너뛰게 한다.
+  // (공유·푸시 구독 같은 비내용 변경도 걸리지만, 결과는 캐시 한 번 우회뿐이라 무해하다.)
+  if (isMutation(init)) markContentChanged();
+
   // 204 등 바디 없는 성공 응답은 undefined로 반환한다(호출부가 void로 받는다).
   return body as T;
 }
@@ -182,6 +242,7 @@ export function apiUpload<T>(
       const body = parseJson(xhr.responseText ?? '');
 
       if (xhr.status >= 200 && xhr.status < 300) {
+        markContentChanged();
         onProgress?.(1);
         resolve(body as T);
         return;
